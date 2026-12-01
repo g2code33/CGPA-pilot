@@ -271,13 +271,9 @@ export function buildFlightPath(
 
     milestones.push({
       kind: isLast ? 'graduation' : isLevelEnd ? 'level-end' : 'semester',
-      label: isLast
-        ? 'Grad'
-        : isLevelEnd
-          ? shortLevel(leg.levelIndex)
-          : idx === actedOnIndex
-            ? `${shortLevel(leg.levelIndex)} S${leg.semesterIndex}`
-            : `S${leg.semesterIndex}`,
+      // Same rule as the Milestones axis: every point names its own level and
+      // semester, so a plotted semester can never be mistaken for a level.
+      label: isLast ? 'Graduation' : `${shortLevel(leg.levelIndex)}·S${leg.semesterIndex}`,
       detail,
       levelIndex: leg.levelIndex,
       semesterIndex: leg.semesterIndex,

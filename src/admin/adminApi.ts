@@ -34,7 +34,13 @@ import {
   type AdminCredentialParams,
 } from './passcodeCrypto';
 import type { AdminCatalog } from './adminStorage';
-import type { AiProvider, AiSettings } from './aiSettings';
+import {
+  aiCommitBlocker,
+  aiSettingsDrift,
+  validateAiSettings,
+  type AiProvider,
+  type AiSettings,
+} from './aiSettings';
 import { validateAdminCatalogForPublish } from './catalogValidation';
 import { buildDistribution } from './catalogPublish';
 import {
@@ -673,6 +679,96 @@ export async function saveAiSettings(settings: AiSettings, deps: AdminApiDeps = 
     return { ok: true, version: doc.version, updatedAt: doc.updatedAt };
   } catch {
     return { ok: false, error: 'unreachable', message: 'Backend unreachable (offline, or API not deployed at this URL).' };
+  }
+}
+
+/** Result of a write-through save that PROVES the server holds the document. */
+export interface AiCommitResult {
+  ok: boolean;
+  /** The document as the server now holds it — adopt this as the new baseline. */
+  settings?: AiSettings;
+  version?: number;
+  /** Why the write was refused BEFORE touching the network. */
+  blocker?: string;
+  issues?: string[];
+  message?: string;
+  /** What the server kept that differs from what was sent (empty = exact). */
+  drift: string[];
+  /** True when the server could not be re-read after the write. */
+  unverified?: boolean;
+}
+
+/**
+ * Write an AI settings document and confirm it landed — the ONE save path for
+ * every AI edit (the big Save button, a key added, a key deleted).
+ *
+ * A plain POST is not enough: the stored document is normalized on write, so a
+ * save can return 200 while the server kept something different, and the admin
+ * sees their edit "work" until the next refresh. So: pre-validate, refuse a draft
+ * whose provider the validator would drop (that is how an autosave could delete a
+ * provider mid-edit), write, then RE-READ and adopt what is actually stored,
+ * reporting any difference. Deletions are the case that matters most — a key
+ * that "came back after a refresh" is a save that was never made at all.
+ */
+export async function commitAiSettings(draft: AiSettings, deps: AdminApiDeps = {}): Promise<AiCommitResult> {
+  const v = validateAiSettings(draft);
+  // The drop-a-provider check comes FIRST: when the validator had to discard a
+  // provider, the sentence the admin needs is "saving this would delete it and its
+  // keys", not the generic complaint about that provider's own field.
+  const blocker = aiCommitBlocker(draft, v.normalized);
+  if (blocker) return { ok: false, blocker, issues: v.issues, message: blocker, drift: [] };
+  if (!v.ok) return { ok: false, issues: v.issues, message: v.issues[0], drift: [] };
+  const r = await saveAiSettings(v.normalized, deps);
+  if (!r.ok) return { ok: false, issues: r.issues, message: r.message, drift: [] };
+  const server = await getAiSettings(deps);
+  if (!server.ok || !server.settings) {
+    return {
+      ok: true,
+      unverified: true,
+      version: r.version,
+      settings: { ...v.normalized, version: r.version ?? v.normalized.version, updatedAt: r.updatedAt ?? null },
+      drift: [],
+    };
+  }
+  const stored = server.settings;
+  return {
+    ok: true,
+    settings: stored,
+    version: stored.version,
+    drift: aiSettingsDrift(v.normalized, stored),
+  };
+}
+
+/**
+ * Ask the Worker for a provider's LIVE model list.
+ *
+ * Hosted providers retire model ids every few weeks, and a retired id answers
+ * HTTP 410 — which no admin can see coming when they type a model. The Worker
+ * asks with the key it already holds (or the draft key the admin is editing), so
+ * the secret never travels through the browser's CORS path, and the answer is the
+ * only list that reflects what THIS account can use.
+ */
+export async function fetchAiModels(
+  args: { provider?: AiProvider; keyValue?: string; providerId?: string },
+  deps: AdminApiDeps = {}
+): Promise<{ ok: boolean; models: string[]; message?: string; note?: string; status?: number }> {
+  const f = deps.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
+  if (!f) return { ok: false, models: [], message: 'No network available.' };
+  const credential = currentCredential(deps);
+  if (!credential) return { ok: false, models: [], message: 'Sign in first — reading the model list needs a valid session.' };
+  try {
+    const res = await f(urlFor(deps, '/api/admin/ai/models'), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { ...headers(deps), 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    const doc = (await safeJson(res)) as { ok: boolean; models?: string[]; message?: string; note?: string } | null;
+    if (res.status === 401) return { ok: false, models: [], message: 'Sign in again — your admin session expired.' };
+    if (!doc) return { ok: false, models: [], message: `Request failed (HTTP ${res.status}).`, status: res.status };
+    return { ok: doc.ok === true, models: Array.isArray(doc.models) ? doc.models : [], message: doc.message, note: doc.note, status: res.status };
+  } catch {
+    return { ok: false, models: [], message: 'Backend unreachable — the provider list could not be read.' };
   }
 }
 

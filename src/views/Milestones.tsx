@@ -114,6 +114,12 @@ export function Milestones() {
   const W = 720, H = 300, PAD_L = 44, PAD_R = 16, PAD_T = 18, PAD_B = 36;
   const points = [{ label: 'Now', projected: record.cgpa ?? 0 }, ...stages.map((s) => ({ label: s.label, projected: s.projected.user }))];
   const n = points.length;
+  // The first and last axis labels are centred ON the axis ends, so half of each
+  // one used to fall outside the viewBox — the screenshot proof is "Graduali".
+  // Edge labels now align inward, and long journeys shrink the tick text instead
+  // of overlapping it.
+  const axisAnchor = (i: number) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle');
+  const axisSize = n > 11 ? 8.5 : 10;
   const xFor = (i: number) => PAD_L + (n <= 1 ? 0 : (i / (n - 1)) * (W - PAD_L - PAD_R));
   const yFor = (v: number) => PAD_T + (1 - clamp(v, 0, d.maxPoints) / d.maxPoints) * (H - PAD_T - PAD_B);
   const pathFor = (key: 'best' | 'target' | 'user') => {
@@ -254,6 +260,8 @@ export function Milestones() {
           <p className="mb-1 text-[11px] text-slate-600">
             Best case = maximum configured grade point; Target case = the steady average needed;
             Your scenario = the GPA you set (a possible drop). These are planning projections.
+            One point per semester ahead — the table below lists each level end plus the semester
+            you are acting on, so a point named “L300·S1” is a semester, never a second Level 300.
           </p>
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Milestone scenarios graph">
             <line x1={PAD_L} x2={W - PAD_R} y1={yFor(target)} y2={yFor(target)} stroke={COLORS.targetLine} strokeWidth={2} />
@@ -269,12 +277,17 @@ export function Milestones() {
             {stages.map((s, i) => (
               <g key={i}>
                 {s.isLevelEnd && <line x1={xFor(i + 1)} x2={xFor(i + 1)} y1={PAD_T} y2={H - PAD_B} stroke="#e2e8f0" />}
-                <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={3.5} fill={COLORS.user} stroke="#fff" strokeWidth={1.2} />
-                <text x={xFor(i + 1)} y={H - PAD_B + 16} fontSize={10} fontWeight={s.isLevelEnd || s.isGraduation ? 800 : 600} textAnchor="middle" fill="#475569">{s.label}</text>
+                {/* the semester being acted on gets a ring, so the graph points
+                    at the same milestone the table row below is named after */}
+                {s.isActedOn && (
+                  <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={7} fill="none" stroke={COLORS.user} strokeWidth={1.6} opacity={0.55} />
+                )}
+                <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={s.isActedOn ? 4.5 : 3.5} fill={COLORS.user} stroke="#fff" strokeWidth={1.2} />
+                <text x={xFor(i + 1)} y={H - PAD_B + 16} fontSize={axisSize} fontWeight={s.isLevelEnd || s.isGraduation || s.isActedOn ? 800 : 600} textAnchor={axisAnchor(i + 1)} fill="#475569">{s.label}</text>
               </g>
             ))}
             <circle cx={xFor(0)} cy={yFor(record.cgpa ?? 0)} r={5} fill="#0f172a" stroke="#fff" strokeWidth={1.5} />
-            <text x={xFor(0)} y={H - PAD_B + 16} fontSize={10} fontWeight={800} textAnchor="middle" fill="#0f172a">Now</text>
+            <text x={xFor(0)} y={H - PAD_B + 16} fontSize={axisSize} fontWeight={800} textAnchor={axisAnchor(0)} fill="#0f172a">Now</text>
           </svg>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold text-slate-600">
             <Legend color={COLORS.best} label={`Best case · all ${d.maxPoints.toFixed(2)}`} />

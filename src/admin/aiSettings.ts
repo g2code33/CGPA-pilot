@@ -52,6 +52,28 @@ export interface AiProvider {
 }
 
 /** The full AI configuration document (single row in D1 `ai_settings`). */
+/**
+ * A key the admin removed. Deleting a key is the one edit students feel
+ * instantly, and it is also the one an admin can regret — so a removal moves
+ * the key to the Recycle bin (restore or delete forever) instead of vanishing.
+ * It lives in the SAME server-side document as the live pool, never in the
+ * published student config, so it survives a refresh like the keys do.
+ */
+export interface AiKeyTrashEntry {
+  id: string;
+  /** The provider the key belonged to — restore needs that host to still exist. */
+  providerId: string;
+  providerLabel: string;
+  label: string;
+  value: string;
+  deletedAt: string;
+}
+
+/** How long a deleted key waits in the bin (entries older than this are dropped). */
+export const AI_KEY_TRASH_TTL_DAYS = 30;
+/** Never let the bin grow without bound inside the settings document. */
+export const AI_KEY_TRASH_LIMIT = 40;
+
 export interface AiSettings {
   format: 'cgpa-pilot-ai-settings';
   /** Bumped on every admin save (monotonic, informational). */
@@ -75,6 +97,8 @@ export interface AiSettings {
   /** Provider id used when the client does not pick one (null = first). */
   defaultProviderId: string | null;
   providers: AiProvider[];
+  /** Deleted keys, newest first — see AiKeyTrashEntry. */
+  keyTrash: AiKeyTrashEntry[];
   updatedAt: string | null;
 }
 
@@ -115,7 +139,11 @@ export const AI_PRESETS: AiPreset[] = [
     label: 'NVIDIA NIM (free)',
     type: 'openai-compatible',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    defaultModel: 'meta/llama-3.3-70b-instruct',
+    // This provider retires hosted model ids every few weeks (meta/llama-3.3-70b-instruct
+    // and meta/llama-3.2-11b-vision-instruct both now answer HTTP 410 "end of life"), so
+    // the value below is only a STARTING POINT: the AI screen's "Live models" list is the
+    // authority, and a preset that no longer answers is reported, not trusted.
+    defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     freeTier: true,
   },
   {
@@ -277,6 +305,7 @@ export function defaultAiSettings(): AiSettings {
     sendContext: true,
     defaultProviderId: null,
     providers: [],
+    keyTrash: [],
     updatedAt: null,
   };
 }
@@ -384,8 +413,44 @@ function sanitizeCore(r: Record<string, unknown>): Omit<AiSettings, 'providers'>
     maxMessagesPerHour: num(r.maxMessagesPerHour, base.maxMessagesPerHour, 1, 500),
     sendContext: r.sendContext !== false,
     defaultProviderId: typeof r.defaultProviderId === 'string' ? r.defaultProviderId : null,
+    keyTrash: sanitizeKeyTrash(r.keyTrash),
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : null,
   };
+}
+
+/**
+ * Read the recycle bin back defensively: a corrupt or hand-edited entry must not
+ * be able to smuggle a malformed key into a provider on restore, and the bin is
+ * capped so a long-lived settings document cannot grow without limit. Entries
+ * older than AI_KEY_TRASH_TTL_DAYS are dropped on the next write.
+ */
+export function sanitizeKeyTrash(raw: unknown): AiKeyTrashEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const cut = Date.now() - AI_KEY_TRASH_TTL_DAYS * 24 * 60 * 60 * 1000;
+  const out: AiKeyTrashEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of raw as unknown[]) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
+    const o = e as Record<string, unknown>;
+    const value = typeof o.value === 'string' ? o.value.trim() : '';
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    const deletedAt = typeof o.deletedAt === 'string' ? o.deletedAt : '';
+    if (deletedAt) {
+      const t = Date.parse(deletedAt);
+      if (Number.isFinite(t) && t < cut) continue; // expired — truly gone
+    }
+    out.push({
+      id: typeof o.id === 'string' && o.id.trim() ? o.id.trim().slice(0, 40) : `bin-${Math.random().toString(36).slice(2, 8)}`,
+      providerId: typeof o.providerId === 'string' ? o.providerId.slice(0, 40) : '',
+      providerLabel: typeof o.providerLabel === 'string' ? o.providerLabel.slice(0, 60) : '',
+      label: typeof o.label === 'string' ? o.label.slice(0, 40) : '',
+      value,
+      deletedAt: deletedAt || new Date().toISOString(),
+    });
+    if (out.length >= AI_KEY_TRASH_LIMIT) break;
+  }
+  return out;
 }
 
 export function sanitizeProvider(p: unknown): AiProvider | null {
@@ -423,6 +488,162 @@ export function sanitizeProvider(p: unknown): AiProvider | null {
   };
 }
 
+// ── The key recycle bin (pure moves on the document — no I/O) ─────────────
+
+/**
+ * Take one key out of a provider and put it in the bin. Returns the next
+ * document plus whether that was the provider's LAST key — the caller must warn
+ * about that loudly, because an enabled provider with no keys means students
+ * immediately stop getting answers.
+ */
+export function moveKeyToTrash(
+  s: AiSettings,
+  providerId: string,
+  keyId: string
+): { settings: AiSettings; entry: AiKeyTrashEntry | null; lastKey: boolean } {
+  const provider = s.providers.find((p) => p.id === providerId);
+  const key = provider?.keys.find((k) => k.id === keyId);
+  if (!provider || !key) return { settings: s, entry: null, lastKey: false };
+  const entry: AiKeyTrashEntry = {
+    id: `bin-${Math.random().toString(36).slice(2, 8)}`,
+    providerId: provider.id,
+    providerLabel: provider.label,
+    label: key.label,
+    value: key.value,
+    deletedAt: new Date().toISOString(),
+  };
+  return {
+    settings: {
+      ...s,
+      providers: s.providers.map((p) =>
+        p.id === providerId ? { ...p, keys: p.keys.filter((k) => k.id !== keyId) } : p
+      ),
+      keyTrash: [entry, ...(s.keyTrash ?? [])].slice(0, AI_KEY_TRASH_LIMIT),
+    },
+    entry,
+    lastKey: provider.keys.length === 1,
+  };
+}
+
+/**
+ * Move EVERY key of a provider to the bin (used when a provider is removed, so
+ * "remove provider" can never quietly destroy the only copy of a key).
+ */
+export function moveProviderKeysToTrash(s: AiSettings, providerId: string): AiSettings {
+  const provider = s.providers.find((p) => p.id === providerId);
+  if (!provider || provider.keys.length === 0) return s;
+  const stamp = new Date().toISOString();
+  const entries: AiKeyTrashEntry[] = provider.keys.map((k) => ({
+    id: `bin-${Math.random().toString(36).slice(2, 8)}`,
+    providerId: provider.id,
+    providerLabel: provider.label,
+    label: k.label,
+    value: k.value,
+    deletedAt: stamp,
+  }));
+  return {
+    ...s,
+    providers: s.providers.map((p) => (p.id === providerId ? { ...p, keys: [] } : p)),
+    keyTrash: [...entries, ...(s.keyTrash ?? [])].slice(0, AI_KEY_TRASH_LIMIT),
+  };
+}
+
+export type AiTrashRestore =
+  | { ok: true; settings: AiSettings; providerLabel: string; reactivated: boolean }
+  | { ok: false; reason: string };
+
+/**
+ * Put a binned key back into its provider. If that provider is gone the key
+ * cannot be restored on its own — say so instead of inventing an endpoint, and
+ * leave the entry in the bin for permanent deletion.
+ */
+export function restoreTrashedKey(s: AiSettings, entryId: string): AiTrashRestore {
+  const entry = (s.keyTrash ?? []).find((e) => e.id === entryId);
+  if (!entry) return { ok: false, reason: 'That entry is no longer in the recycle bin.' };
+  const host = s.providers.find((p) => p.id === entry.providerId);
+  if (!host) {
+    return {
+      ok: false,
+      reason: `“${entry.providerLabel || 'that provider'}” no longer exists, so this key has nothing to attach to. Add the provider again, or delete the key forever.`,
+    };
+  }
+  if (host.keys.some((k) => k.value === entry.value)) {
+    return {
+      ok: true,
+      providerLabel: host.label,
+      reactivated: false,
+      settings: { ...s, keyTrash: (s.keyTrash ?? []).filter((e) => e.id !== entryId) },
+    };
+  }
+  return {
+    ok: true,
+    providerLabel: host.label,
+    // A provider left with no keys saves as usable but answers nothing; a
+    // restored key is only useful if the provider is switched on again.
+    reactivated: !host.enabled,
+    settings: {
+      ...s,
+      providers: s.providers.map((p) =>
+        p.id === host.id
+          ? {
+              ...p,
+              enabled: true,
+              keys: [...p.keys, { id: `key-${Math.random().toString(36).slice(2, 8)}`, label: entry.label, value: entry.value }],
+            }
+          : p
+      ),
+      keyTrash: (s.keyTrash ?? []).filter((e) => e.id !== entryId),
+    },
+  };
+}
+
+/**
+ * Mask a key for any screen: first 4 + last 4 (or "••••" when short). ONE
+ * implementation on purpose — the admin screens are the only place a key value is
+ * ever displayed, and two copies of a masking rule is how a reveal slips in.
+ */
+export function maskKeyForDisplay(value: string): string {
+  const v = value.trim();
+  if (v.length <= 8) return '••••';
+  return `${v.slice(0, 4)}••••${v.slice(-4)}`;
+}
+
+/** Permanent delete — the value leaves the document for good. */
+export function purgeTrashedKey(s: AiSettings, entryId: string): AiSettings {
+  return { ...s, keyTrash: (s.keyTrash ?? []).filter((e) => e.id !== entryId) };
+}
+
+/** Empty the bin (every key in it is gone for good). */
+export function emptyKeyTrash(s: AiSettings): AiSettings {
+  return (s.keyTrash?.length ?? 0) ? { ...s, keyTrash: [] } : s;
+}
+
+/**
+ * Why this draft must NOT be written yet, or null when it is safe.
+ *
+ * Saving REPLACES the whole stored document, and the shared validator silently
+ * drops a provider it cannot sanitise (no http(s) base URL, a malformed entry).
+ * So an autosave fired while a half-typed provider sits in the form would delete
+ * that provider — and its keys — from the server. Any edit that writes itself
+ * therefore has to refuse first and tell the admin what to fix.
+ */
+export function aiCommitBlocker(draft: AiSettings, normalized: AiSettings): string | null {
+  // Normalization only ever REMOVES providers from what was sent, so an equal
+  // count means nothing was dropped — and the shape check keeps a hand-built or
+  // corrupt draft from throwing inside a save handler.
+  const drafted = Array.isArray(draft.providers) ? draft.providers : [];
+  if (drafted.length === normalized.providers.length) return null;
+  const kept = new Set(normalized.providers.map((p) => p.id));
+  const lost = drafted.filter((p) => !kept.has(p.id));
+  if (lost.length) {
+    const first = lost[0];
+    return `Provider “${first.label || first.id}” could not be saved${
+      first.baseUrl ? '' : ' (it has no base URL yet)'
+    }, and saving now would delete it and its ${first.keys.length} key(s) from the server. Fix that provider first.`;
+  }
+  return null;
+}
+
 /**
  * Compare what the admin SENT with what the server answers after a save.
  * The stored document is normalized on write, so a save can legitimately
@@ -454,6 +675,11 @@ export function aiSettingsDrift(sent: AiSettings, stored: AiSettings): string[] 
   }
   const extraStored = stored.providers.filter((p) => !sent.providers.some((x) => x.id === p.id));
   if (extraStored.length) out.push(`${extraStored.length} provider(s) exist on the server that this form did not send`);
+  const binSent = sent.keyTrash?.length ?? 0;
+  const binStored = stored.keyTrash?.length ?? 0;
+  if (binSent !== binStored) {
+    out.push(`the recycle bin holds ${binStored} deleted key(s) after the save, not ${binSent}`);
+  }
   if (sent.enabled !== stored.enabled) out.push(`the feature switch reads ${stored.enabled ? 'ON' : 'OFF'} on the server`);
   const def = sent.defaultProviderId;
   if (def && stored.defaultProviderId !== def) out.push('the default provider was reset');

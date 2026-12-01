@@ -23,6 +23,7 @@ import type { AiContentPart, AiKey, AiProvider, AiSettings } from '../../src/adm
 import {
   aiChatEndpoint,
   defaultAiSettings,
+  maskKeyForDisplay,
   publicAiStatus,
   validateAiSettings,
   type AiChatMessage,
@@ -67,11 +68,13 @@ export function aiSettingsForServing(parsed: ParsedAi): AiSettings {
   return parsed.status === 'ok' ? parsed.settings : defaultAiSettings();
 }
 
-/** Mask a key for display: keep first 4 + last 4 (or "••••" when short). */
+/**
+ * Mask a key for logs. Delegates to the admin client's rule so the AI Monitor,
+ * the admin screens and the error log can never disagree about how much of a
+ * secret is shown.
+ */
 export function maskKey(value: string): string {
-  const v = value.trim();
-  if (v.length <= 8) return '••••';
-  return `${v.slice(0, 4)}••••${v.slice(-4)}`;
+  return maskKeyForDisplay(value);
 }
 
 /** Public status for students (labels + direct config only, never keys). */
@@ -431,7 +434,7 @@ function friendlyProviderError(msg: string): string {
   if (/^http 410/.test(m) || m.includes('end of life') || m.includes('no longer available') || m.includes('retired')) {
     return /^http 410/.test(m) && !m.includes('model') && !m.includes('end of life')
       ? 'The AI provider removed this endpoint. Your administrator should check the base URL and model in AI Settings.'
-      : 'That model has been retired by the AI provider — retrying will not help. Your administrator needs a current model id in AI Settings.';
+      : 'That model has been retired by the AI provider — retrying will not help. Your administrator needs a current model id: AI Assistant → Live models lists the ones this account can use.';
   }
   if (m.includes('404')) {
     return 'The AI provider endpoint or model was not found. Check the base URL and model in AI Settings.';

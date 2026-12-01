@@ -31,6 +31,8 @@ export interface MilestoneStage {
   label: string;
   detail: string;
   levelIndex: number;
+  /** Which semester of that level closes the stage (the axis label needs both). */
+  semesterIndex: number;
   isLevelEnd: boolean;
   isGraduation: boolean;
   /**
@@ -254,13 +256,16 @@ export function analyzeMilestones(
 
     const isActedOn = idx === actedOnIndex;
     stages.push({
-      label: isLast
-        ? 'Graduation'
-        : isLevelEnd
-          ? `L${leg.levelIndex * 100}`
-          : isActedOn
-            ? `L${leg.levelIndex * 100} S${leg.semesterIndex}`
-            : `S${leg.semesterIndex}`,
+      /**
+       * The graph's x-axis. EVERY leg names its own level AND semester: the
+       * axis used to read "Now · S1 · L300 · S1 · L400 …", where a bare "S1"
+       * never said which level it belonged to and the bold "L300" sat on the
+       * level's LAST semester — so the point plotted for the semester a student
+       * is in looked like a second Level 300 milestone. The axis now says the
+       * same thing the table row says; level ends stay distinguishable by
+       * weight (and their gridline), not by being the only ones with a level.
+       */
+      label: isLast ? 'Graduation' : `L${leg.levelIndex * 100}·S${leg.semesterIndex}`,
       detail: isLast
         ? `Graduation · end of Level ${leg.levelIndex * 100}`
         : isActedOn
@@ -269,6 +274,7 @@ export function analyzeMilestones(
             : `Finish Level ${leg.levelIndex * 100} — Semester ${leg.semesterIndex}`
           : leg.label,
       levelIndex: leg.levelIndex,
+      semesterIndex: leg.semesterIndex,
       isLevelEnd,
       isGraduation: isLast,
       isActedOn,

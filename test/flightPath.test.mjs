@@ -68,9 +68,12 @@ test('milestones: current position, level ends, and graduation', () => {
   assert.ok(grad);
   assert.equal(grad.isGraduation, true);
   assert.equal(grad.kind, 'graduation');
-  // End-of-level markers exist for L200 (semester 2).
-  const l200end = m.milestones.find((x) => x.label === 'L200');
+  // End-of-level markers exist for L200 (semester 2). A level end is identified
+  // by isLevelEnd, NOT by a level-only label: the axis now names the semester
+  // too, so "L200·S2" is the end of Level 200 and "L200·S1" is its first half.
+  const l200end = m.milestones.find((x) => x.label === 'L200·S2');
   assert.ok(l200end?.isLevelEnd);
+  assert.equal(m.milestones.find((x) => x.label === 'L200·S1')?.isLevelEnd, false);
 });
 
 test('cumulative credits accumulate over the real curriculum loads', () => {
@@ -277,4 +280,24 @@ test('fallback legs start after the CONFIRMED semester, whichever half-year it w
   // No semester supplied (callers that only know the level) keeps the old,
   // conservative "whole next level" reading.
   assert.equal(fallbackFirstLeg({}), 'L4S1 L4S2 L5S1 L5S2 L6S1 L6S2');
+});
+
+// The graph axis is where the "why is there a second Level 300?" confusion was
+// actually born: the plotted points were labelled "Now, S1, L300, S1, L400 …",
+// so a bare "S1" named no level and the bold "L300" (a LEVEL END, i.e. that
+// level's last semester) sat next to it like a duplicate milestone. Every point
+// now names its own level and semester, exactly like the row beside it.
+test('axis labels: every plotted point names its level AND semester', () => {
+  const m = build({});
+  const legs = m.milestones.filter((x) => x.kind !== 'current');
+  assert.ok(legs.length > 2, 'fixture must span more than one level');
+  for (const l of legs.filter((x) => !x.isGraduation)) {
+    assert.match(l.label, /^L\d+·S\d$/, `axis label “${l.label}” must carry its level`);
+    assert.equal(l.label, `L${l.levelIndex * 100}·S${l.semesterIndex}`);
+  }
+  const grad = legs[legs.length - 1];
+  assert.equal(grad.label, 'Graduation', 'the axis must spell the end of the journey out');
+  // No label may be repeated: two points with the same name read as two milestones.
+  const names = m.milestones.map((x) => x.label);
+  assert.equal(new Set(names).size, names.length, `duplicate axis labels: ${names.join(', ')}`);
 });

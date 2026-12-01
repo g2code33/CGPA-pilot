@@ -1264,3 +1264,139 @@ test('410 does not burn the key pool (a retired model is not the key’s fault)'
     __resetAi();
   }
 });
+
+// ── The live model list (AI Assistant → 🔄 Live models) ───────────────────
+// Hosted providers retire model ids every few weeks and answer HTTP 410 for the
+// dead ones, so a typed model id is a guess. The Worker asks the provider WITH
+// THE KEY IT ALREADY HOLDS, which is why this route exists at all — the browser
+// cannot call these endpoints (CORS) and must not learn the key for a listing.
+test('models: admin-only, and asked with the stored key against /models', async () => {
+  const e = env();
+  await worker.fetch(req('/api/admin/ai', { method: 'POST', token: TOKEN, body: aiSettingsDoc() }), e);
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), auth: init?.headers?.authorization ?? null });
+    return new Response(JSON.stringify({ data: [{ id: 'b/model' }, { id: 'a/model' }, { id: 'a/model' }, { name: 'no id' }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    // No session → refused before any provider call.
+    let res = await worker.fetch(req('/api/admin/ai/models', { method: 'POST', token: undefined, body: { providerId: 'prov-1' } }), e);
+    assert.equal(res.status, 401);
+    assert.equal(seen.length, 0, 'an unauthenticated request must not touch the provider');
+
+    res = await worker.fetch(req('/api/admin/ai/models', { method: 'POST', token: TOKEN, body: { providerId: 'prov-1' } }), e);
+    assert.equal(res.status, 200);
+    const out = await j(res);
+    assert.equal(out.ok, true);
+    // deduped, id-only, sorted, and the provider's own list — not a preset.
+    assert.deepEqual(out.models, ['a/model', 'b/model']);
+    assert.equal(seen[0].url, 'https://integrate.api.nvidia.com/v1/models');
+    assert.equal(seen[0].auth, 'Bearer nvapi-11112222', 'the FIRST stored key, sent by the server');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('models: an unknown provider and a rejected key are both reported usefully', async () => {
+  const e = env();
+  await worker.fetch(req('/api/admin/ai', { method: 'POST', token: TOKEN, body: aiSettingsDoc() }), e);
+  const realFetch = globalThis.fetch;
+  try {
+    let res = await worker.fetch(req('/api/admin/ai/models', { method: 'POST', token: TOKEN, body: { providerId: 'nope' } }), e);
+    assert.equal(res.status, 404);
+    assert.match((await j(res)).message, /Unknown provider/);
+
+    globalThis.fetch = async () => new Response('{"error":"bad key"}', { status: 401 });
+    res = await worker.fetch(req('/api/admin/ai/models', { method: 'POST', token: TOKEN, body: { providerId: 'prov-1' } }), e);
+    const out = await j(res);
+    assert.equal(out.ok, false);
+    assert.match(out.message, /rejected this key/i, 'say it is the KEY, not the model list');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('models: a draft provider is listed with the key being edited, before any save', async () => {
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), auth: init?.headers?.authorization ?? null });
+    return new Response(JSON.stringify({ data: [{ id: 'fresh/model' }] }), { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(
+      req('/api/admin/ai/models', {
+        method: 'POST',
+        token: TOKEN,
+        body: {
+          provider: {
+            id: 'prov-new',
+            preset: 'custom',
+            label: 'New',
+            type: 'openai-compatible',
+            mode: 'worker',
+            baseUrl: 'https://gw.example.test/v1/chat/completions', // the truncation bug shape
+            model: 'x',
+            keys: [],
+            enabled: true,
+          },
+          keyValue: 'sk-draft',
+        },
+      }),
+      env()
+    );
+    const out = await j(res);
+    assert.equal(out.ok, true);
+    assert.deepEqual(out.models, ['fresh/model']);
+    // The base URL is normalized the same way the chat path does it, so the list
+    // cannot fail for a URL shape the app itself would happily post to.
+    assert.equal(seen[0].url, 'https://gw.example.test/v1/models');
+    assert.equal(seen[0].auth, 'Bearer sk-draft');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('models: a direct/local provider is refused rather than probed from the server', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(
+      req('/api/admin/ai/models', {
+        method: 'POST',
+        token: TOKEN,
+        body: { provider: { id: 'p', label: 'Ollama', type: 'openai-compatible', mode: 'direct', baseUrl: 'http://localhost:11434/v1', model: 'llama3', keys: [], enabled: true } },
+      }),
+      env()
+    );
+    const out = await j(res);
+    assert.equal(out.ok, false);
+    assert.match(out.message, /DIRECT\/local/);
+    assert.equal(calls, 0, 'the server must not reach into the admin’s laptop');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('the AI settings document carries the key recycle bin through the server untouched', async () => {
+  const e = env();
+  const doc = { ...aiSettingsDoc(), keyTrash: [{ id: 'b1', providerId: 'prov-1', providerLabel: 'NVIDIA NIM (free)', label: 'old', value: 'nvapi-deleted', deletedAt: new Date().toISOString() }] };
+  let res = await worker.fetch(req('/api/admin/ai', { method: 'POST', token: TOKEN, body: doc }), e);
+  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+  res = await worker.fetch(req('/api/admin/ai', { method: 'GET', token: TOKEN }), e);
+  const stored = (await j(res)).settings;
+  assert.equal(stored.keyTrash.length, 1);
+  assert.equal(stored.keyTrash[0].value, 'nvapi-deleted');
+  // …and students never see it.
+  res = await worker.fetch(req('/api/ai/status'), e);
+  const text = JSON.stringify(await j(res));
+  assert.ok(!text.includes('nvapi-deleted'), 'the binned key leaked into the public status');
+});

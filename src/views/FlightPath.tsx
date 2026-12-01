@@ -586,11 +586,13 @@ export function FlightPathView() {
                         ? 6
                         : m.isGraduation
                           ? 6
-                          : 4
+                          : m.isActedOn
+                            ? 5.5
+                            : 4
                   }
                   fill={m.kind === 'current' ? COLORS.current : COLORS.projected}
-                  stroke="#fff"
-                  strokeWidth={1.5}
+                  stroke={m.isActedOn ? COLORS.current : '#fff'}
+                  strokeWidth={m.isActedOn ? 2 : 1.5}
                 />
                 {/* required marker */}
                 {m.requiredCgpa !== null && m.kind !== 'current' && (
@@ -606,9 +608,9 @@ export function FlightPathView() {
                 <text
                   x={xFor(i)}
                   y={H - PAD_B + 18}
-                  fontSize={m.isGraduation ? 11 : 10}
-                  fontWeight={m.isLevelEnd || m.kind === 'current' ? 800 : 600}
-                  textAnchor="middle"
+                  fontSize={n > 11 ? 8.5 : m.isGraduation ? 11 : 10}
+                  fontWeight={m.isLevelEnd || m.isActedOn || m.kind === 'current' ? 800 : 600}
+                  textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
                   fill={m.kind === 'current' ? COLORS.current : '#475569'}
                 >
                   {m.label}
@@ -663,6 +665,9 @@ export function FlightPathView() {
           earned — not guaranteed outcomes. Required line shows the cumulative
           CGPA you must hold at each milestone; if it rises above the{' '}
           {maxPoints.toFixed(2)} ceiling the target cannot be reached from here.
+          Every point names its own level and semester (L300·S1); the “Now” point
+          is the confirmed position, which for a semester in progress is the one
+          before it — the table lists the semester you are acting on beside it.
         </p>
       </Card>
 

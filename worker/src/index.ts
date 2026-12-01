@@ -921,7 +921,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   }
 
   // ── AI assistant: AUTHORIZED admin management (settings + keys + drafts) ─
-  if (path === '/api/admin/ai' || path === '/api/admin/ai/test') {
+  if (path === '/api/admin/ai' || path === '/api/admin/ai/test' || path === '/api/admin/ai/models') {
     const guarded = await guardAdmin(req, env);
     if (guarded !== true) return guarded;
     if (!env.CONFIG_DB) {
@@ -1004,6 +1004,36 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       }
       const res = await testAiKey(fetch, provider, key, current.systemPrompt);
       return json(res);
+    }
+
+    // Live model catalogue for one provider, asked FROM THE SERVER (the key
+    // never leaves it). Providers retire model ids every few weeks — an admin
+    // typing a model id has no way to know it is already gone until students get
+    // a 410 — so the AI screen needs the provider's own list on demand.
+    if (path === '/api/admin/ai/models' && method === 'POST') {
+      const body = await parseJsonBody(req);
+      if (!body.ok) return body.response;
+      const b = body.value as { provider?: unknown; keyValue?: unknown; providerId?: unknown };
+      let provider: AiProvider | null = null;
+      let key: string | null = null;
+      if (b.provider && typeof b.provider === 'object') {
+        provider = sanitizeProvider(b.provider);
+        key = typeof b.keyValue === 'string' && b.keyValue.trim() ? b.keyValue.trim() : provider?.keys[0]?.value ?? null;
+        if (!provider) return json({ ok: false, message: 'That provider needs a valid http(s) base URL first.' }, 400);
+      } else if (typeof b.providerId === 'string') {
+        provider = current.providers.find((x) => x.id === b.providerId) ?? null;
+        key = provider?.keys[0]?.value ?? null;
+        if (!provider) return json({ ok: false, error: 'not-found', message: 'Unknown provider.' }, 404);
+      }
+      if (!provider) return json({ ok: false, message: 'Send a provider (draft or providerId).' }, 400);
+      if (provider.mode === 'direct') {
+        return json({
+          ok: false,
+          message: 'This provider is DIRECT/local — the server cannot reach it. The model list has to be typed from your own machine.',
+        });
+      }
+      const out = await listProviderModels(fetch, provider, key);
+      return json(out, out.ok ? 200 : out.status === 401 || out.status === 403 ? 200 : 502);
     }
 
     return json({ ok: false, error: 'method-not-allowed' }, 405);
@@ -1306,6 +1336,71 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   }
 
   return json({ error: 'not-found', message: `Unknown API path: ${path}` }, 404);
+}
+
+/**
+ * Ask a provider for the model ids this key can actually use.
+ * Returns the ids (capped, sorted) or the provider's own failure message — the
+ * admin screen shows whichever it gets, because "which model is live?" is a
+ * question only the provider can answer.
+ */
+async function listProviderModels(
+  fetchImpl: typeof fetch,
+  provider: AiProvider,
+  key: string | null
+): Promise<{ ok: boolean; models: string[]; status: number; message?: string; note?: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  try {
+    const headers: Record<string, string> = {};
+    if (key) {
+      if (provider.type === 'anthropic') headers['x-api-key'] = key;
+      else headers.authorization = `Bearer ${key}`;
+    }
+    if (provider.type === 'anthropic') headers['anthropic-version'] = '2023-06-01';
+    const url = aiModelsEndpoint(provider.baseUrl, provider.type);
+    const res = await fetchImpl(url, { method: 'GET', signal: ctrl.signal, headers });
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.text()).slice(0, 240);
+      } catch {
+        detail = '';
+      }
+      return {
+        ok: false,
+        models: [],
+        status: res.status,
+        message:
+          res.status === 401 || res.status === 403
+            ? `The provider rejected this key (HTTP ${res.status}) — Test the key first.`
+            : `The provider did not answer its model list (HTTP ${res.status}). Check the base URL; you can still type a model id.`,
+        note: detail || undefined,
+      };
+    }
+    const doc = (await res.json()) as { data?: unknown[] } | unknown[];
+    const arr = Array.isArray(doc) ? doc : (doc?.data ?? []);
+    const models = Array.from(
+      new Set(
+        (Array.isArray(arr) ? arr : [])
+          .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : m))
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim())
+      )
+    )
+      .sort()
+      .slice(0, 400);
+    return {
+      ok: true,
+      models,
+      status: 200,
+      note: models.length ? `${models.length} model(s) this account can use` : 'The provider answered with no model ids.',
+    };
+  } catch (e) {
+    return { ok: false, models: [], status: 0, message: `Could not reach the provider: ${e instanceof Error ? e.message : 'network error'}.` };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Test hook: reset the AI runtime (key rotation + rate-limit windows). */

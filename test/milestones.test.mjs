@@ -213,3 +213,20 @@ test('maxPossibleCgpa is the best standing AT that stage, so it climbs as stages
   const last = a.stages[a.stages.length - 1];
   assert.equal(last.maxPossibleCgpa, last.projected.best);
 });
+
+test('axis labels match the table rows one-for-one, so graph and table tell one story', () => {
+  const a = analyze({ semesterRole: 'finish-current', currentSemesterIndex: 2 });
+  for (const s of a.stages) {
+    if (s.isGraduation) {
+      assert.equal(s.label, 'Graduation');
+      continue;
+    }
+    assert.match(s.label, /^L\d+·S\d$/, `stage “${s.label}” must name its level`);
+    // The label is the detail with the words stripped — they can no longer
+    // disagree about which semester a point belongs to.
+    assert.ok(s.label.includes(String(s.levelIndex * 100)), `${s.label} lost its level`);
+  }
+  // The acted-on stage is the one the student's own semester row is about.
+  const acted = a.stages.find((s) => s.isActedOn);
+  assert.equal(acted.label, `L${acted.levelIndex * 100}·S${acted.semesterIndex}`);
+});

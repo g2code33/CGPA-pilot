@@ -19,14 +19,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AI_PRESETS,
   aiChatEndpoint,
+  publicAiStatus,
   defaultAiSettings,
+  maskKeyForDisplay,
+  moveKeyToTrash,
+  moveProviderKeysToTrash,
   validateAiSettings,
+  type AiKey,
   type AiPresetId,
   type AiProvider,
   type AiSettings,
 } from '../aiSettings';
-import { getAiSettings, saveAiSettings, testAiKey } from '../adminApi';
-import { aiSettingsDrift } from '../aiSettings';
+import { commitAiSettings, fetchAiModels, getAiSettings, testAiKey } from '../adminApi';
 import { appConfirm } from '../../components/appDialog';
 
 type Toast = (m: string) => void;
@@ -73,6 +77,29 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
   }, []);
 
   const issues = useMemo(() => (loading ? [] : validateAiSettings(settings).issues), [loading, settings]);
+  /**
+   * Is the AI usable by students RIGHT NOW — judged from the document the server
+   * confirmed, never from the form. After a key change the admin's real question
+   * is "does it work yet?", and a toast that fades in four seconds was the only
+   * answer this page gave.
+   */
+  const serverAi = useMemo(() => {
+    const stored = savedRef.current;
+    if (!stored)
+      return { ready: false, keyCount: 0, providerCount: 0, trashCount: 0, reason: 'the stored settings have not been read yet' };
+    const status = publicAiStatus(stored);
+    const enabled = stored.providers.filter((p) => p.enabled);
+    const keyCount = enabled.reduce((n, p) => n + p.keys.length, 0);
+    const ready = status.enabled && status.ready;
+    const reason = !status.enabled
+      ? 'the feature switch is OFF'
+      : enabled.length === 0
+        ? 'no provider is enabled'
+        : keyCount === 0
+          ? 'no enabled provider has an API key'
+          : 'a provider is missing its base URL';
+    return { ready, keyCount, providerCount: enabled.length, trashCount: stored.keyTrash?.length ?? 0, reason };
+  }, [saved]);
   const dirty = useMemo(
     () => savedRef.current !== null && JSON.stringify(settings) !== JSON.stringify(savedRef.current),
     [settings]
@@ -109,6 +136,92 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
     }));
   }
 
+  // The latest draft, readable AFTER an await (a confirm dialog can outlive the
+  // render that opened it, and the write must be computed from what is on screen
+  // then — not from a snapshot taken before the admin answered).
+  const draftRef = useRef(settings);
+  draftRef.current = settings;
+
+  /**
+   * The single write path for every AI edit.
+   *
+   * Key-pool changes go through it IMMEDIATELY (see commitKeys / removeKey):
+   * the pool used to be ordinary form state, so deleting a key only "worked"
+   * until the next refresh — and the 💾 Save AI settings button that made it
+   * durable sits at the TOP of a long page, far from the ✕ on a key row. That
+   * gap is exactly what made it look like the database was ignoring the admin.
+   */
+  async function persist(next: AiSettings, note: string): Promise<boolean> {
+    setSaving(true);
+    const r = await commitAiSettings(next);
+    setSaving(false);
+    if (!r.ok) {
+      toast(`⛔ ${r.blocker ?? r.issues?.[0] ?? r.message ?? 'Could not save to the server.'}`);
+      return false;
+    }
+    const adopted = r.settings ?? next;
+    savedRef.current = adopted;
+    setSettings(adopted);
+    setSaved({ version: adopted.version, updatedAt: adopted.updatedAt ?? null });
+    setHasStored(true);
+    setLoadFailed(null);
+    toast(
+      r.unverified
+        ? `⚠️ ${note} — saved, but the server could not be read back to confirm it. Check after a reload.`
+        : r.drift.length
+          ? `⚠️ ${note} — saved as v${adopted.version}, but the server kept something different: ${r.drift.slice(0, 2).join(' · ')}`
+          : `✅ ${note} — saved to the server (v${adopted.version}) and read back, so a refresh shows the same thing.`
+    );
+    return true;
+  }
+
+  /** Write a new key pool for one provider (add / replace a key). */
+  function commitKeys(providerId: string, keys: AiKey[], note: string) {
+    const next: AiSettings = {
+      ...draftRef.current,
+      providers: draftRef.current.providers.map((p) => (p.id === providerId ? { ...p, keys } : p)),
+    };
+    setSettings(next);
+    void persist(next, note);
+  }
+
+  /** Change one provider field and save it immediately (model picker). */
+  function commitProviderPatch(providerId: string, p: Partial<AiProvider>, note: string) {
+    const next: AiSettings = {
+      ...draftRef.current,
+      providers: draftRef.current.providers.map((x) => (x.id === providerId ? { ...x, ...p } : x)),
+    };
+    setSettings(next);
+    void persist(next, note);
+  }
+
+  /** Delete ONE key: it goes to the Recycle bin instead of vanishing. */
+  async function removeKey(provider: AiProvider, key: AiKey) {
+    const draft = draftRef.current;
+    const preview = moveKeyToTrash(draft, provider.id, key.id);
+    if (!preview.entry) return;
+    const okc = await appConfirm({
+      title: `Remove key “${key.label || 'key'}”?`,
+      message:
+        `It is deleted from the server right away and kept in Admin → Recycle bin, ` +
+        `where you can restore it or delete it for good.` +
+        (preview.lastKey
+          ? `\n\n⚠️ That is the LAST key of “${provider.label}”. Students will see “being set up” until a key is added again.`
+          : ''),
+      confirmLabel: 'Move to Recycle bin',
+      danger: true,
+    });
+    if (!okc) return;
+    const next = moveKeyToTrash(draftRef.current, provider.id, key.id);
+    setSettings(next.settings);
+    await persist(
+      next.settings,
+      next.lastKey
+        ? `Key removed — “${provider.label}” now has no keys, so students will see “being set up”`
+        : 'Key removed and moved to the Recycle bin'
+    );
+  }
+
   async function onSave() {
     const v = validateAiSettings(settings);
     if (!v.ok) {
@@ -127,37 +240,7 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
       });
       if (!okc) return;
     }
-    setSaving(true);
-    const r = await saveAiSettings(v.normalized);
-    setSaving(false);
-    if (r.ok) {
-      // Re-read the SERVER copy instead of trusting the local form: the stored
-      // document is normalized on write, so a save can report success while the
-      // server kept something different. Adopt what is actually stored (so the
-      // dirty-dot baseline matches it) and surface any difference loudly —
-      // "saved, but the keys vanished after a refresh" was this gap.
-      const server = await getAiSettings();
-      const next: AiSettings =
-        server.ok && server.settings
-          ? server.settings
-          : { ...v.normalized, version: r.version ?? v.normalized.version, updatedAt: r.updatedAt ?? null };
-      savedRef.current = next;
-      setSettings(next);
-      setSaved({ version: next.version, updatedAt: next.updatedAt });
-      setHasStored(true);
-      if (server.ok && server.settings) {
-        const drift = aiSettingsDrift(v.normalized, server.settings);
-        toast(
-          drift.length
-            ? `⚠️ Saved as v${next.version}, but the server kept something different: ${drift.slice(0, 2).join(' · ')}`
-            : `✅ AI settings saved (v${next.version}) — confirmed against the server, so they survive a refresh.`
-        );
-      } else {
-        toast(`✅ AI settings saved${r.version ? ` (v${r.version})` : ''}. They stay on the server and reappear after any refresh.`);
-      }
-    } else {
-      toast(`⛔ ${r.issues?.[0] ?? r.message ?? 'Save failed'}`);
-    }
+    await persist(settings, 'AI settings saved');
   }
 
   // The master switch saves ITSELF the moment you flip it — no “Save”
@@ -175,24 +258,15 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
     }
     const next = { ...settings, enabled: v };
     setSettings(next);
-    const sv = validateAiSettings(next);
-    if (!sv.ok) {
-      toast(`⛔ ${sv.issues[0]}`);
-      setSettings((s) => ({ ...s, enabled: !v }));
-      return;
-    }
+    // One write path, one validation: persist() refuses (and reports) when the
+    // document is not savable, and the switch is put back below if it does.
     setSwitchSaving(true);
-    const r = await saveAiSettings(sv.normalized);
+    const okSaved = await persist(next, v ? '🟢 AI switched ON for students' : '🔕 AI switched OFF for students');
     setSwitchSaving(false);
-    if (r.ok) {
-      const next: AiSettings = { ...sv.normalized, version: r.version ?? sv.normalized.version, updatedAt: r.updatedAt ?? null };
-      savedRef.current = next;
-      setSettings(next);
-      setSaved({ version: next.version, updatedAt: next.updatedAt });
-      setHasStored(true);
-      toast(v ? '🟢 AI switched ON for students (saved).' : '🔕 AI switched OFF for students (saved).');
-    } else {
-      toast(`⛔ ${r.issues?.[0] ?? r.message ?? 'Could not save the switch.'}`);
+    if (!okSaved) {
+      // Put the switch back rather than leave the form claiming a state the
+      // server refused.
+      setSettings((s) => ({ ...s, enabled: !v }));
     }
   }
 
@@ -351,6 +425,21 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
         />
       </section>
 
+      {/* ── LIVE STATUS (from the server copy) ──────────────────────────── */}
+      {!loading && (
+        <div
+          className={`mb-3 rounded-xl px-3 py-2 text-[11px] font-bold ring-1 ${
+            serverAi.ready ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-red-50 text-red-700 ring-red-200'
+          }`}
+        >
+          {serverAi.ready
+            ? `🟢 Live for students: ${serverAi.keyCount} usable key(s) across ${serverAi.providerCount} enabled provider(s)${
+                serverAi.trashCount ? ` · ${serverAi.trashCount} deleted key(s) in the Recycle bin` : ''
+              }.`
+            : `⛔ Not live for students yet: ${serverAi.reason} — they see “being set up”.`}
+        </div>
+      )}
+
       {/* Providers + key pool */}
       <section className="rounded-2xl bg-white p-4 ring-1 ring-slate-200">
         <div className="flex items-center justify-between">
@@ -395,14 +484,26 @@ export function AiSettings({ toast, onNavigate }: { toast: Toast; onNavigate: (v
                 provider={p}
                 isDefault={settings.defaultProviderId === p.id}
                 onChange={(pp) => patchProvider(p.id, pp)}
+                onCommitKeys={(keys, note) => commitKeys(p.id, keys, note)}
+                onCommitPatch={(pp, note) => commitProviderPatch(p.id, pp, note)}
+                onRemoveKey={(k) => void removeKey(p, k)}
+                trashCount={settings.keyTrash?.length ?? 0}
+                onOpenBin={() => onNavigate('recycle')}
                 onRemove={() => {
-                  void appConfirm(`Remove provider “${p.label}”?`).then((ok) => {
+                  void appConfirm(
+                    `Remove provider “${p.label}” and its ${p.keys.length} key(s)? The keys go to the Recycle bin, where you can restore them after adding the provider again.`
+                  ).then(async (ok) => {
                     if (!ok) return;
-                    setSettings((s) => ({
-                      ...s,
-                      defaultProviderId: s.defaultProviderId === p.id ? null : s.defaultProviderId,
-                      providers: s.providers.filter((x) => x.id !== p.id),
-                    }));
+                    const withKeysBinned = moveProviderKeysToTrash(draftRef.current, p.id);
+                    const next: AiSettings = {
+                      ...withKeysBinned,
+                      defaultProviderId: withKeysBinned.defaultProviderId === p.id ? null : withKeysBinned.defaultProviderId,
+                      providers: withKeysBinned.providers.filter((x) => x.id !== p.id),
+                    };
+                    setSettings(next);
+                    // Write it: "Remove" that only edits the form is how a
+                    // provider comes back after a refresh.
+                    await persist(next, `Provider “${p.label}” removed${p.keys.length ? ` (${p.keys.length} key(s) moved to the Recycle bin)` : ''}`);
                   });
                 }}
                 onSetDefault={() => patch({ defaultProviderId: p.id })}
@@ -469,22 +570,41 @@ function ProviderCard({
   provider,
   isDefault,
   onChange,
+  onCommitKeys,
+  onCommitPatch,
+  onRemoveKey,
   onRemove,
   onSetDefault,
   onTest,
+  trashCount,
+  onOpenBin,
 }: {
   provider: AiProvider;
   isDefault: boolean;
   onChange: (p: Partial<AiProvider>) => void;
+  /** Add/replace a key — written to the server on the spot. */
+  onCommitKeys: (keys: AiKey[], note: string) => void;
+  /** Change a provider field AND save it (used by the model picker). */
+  onCommitPatch: (p: Partial<AiProvider>, note: string) => void;
+  onRemoveKey: (key: AiKey) => void;
   onRemove: () => void;
   onSetDefault: () => void;
   onTest: (keyId: string, keyLabel: string) => Promise<void>;
+  trashCount: number;
+  onOpenBin: () => void;
 }) {
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [newKey, setNewKey] = useState({ label: '', value: '' });
   const [testing, setTesting] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({ label: '', value: '' });
+  // The provider's OWN live model list, read through the Worker (the key stays
+  // server-side). Hosted providers retire model ids every few weeks and answer
+  // HTTP 410 for them, so a typed id is a guess — this list is the only ground
+  // truth about what this account can use today.
+  const [models, setModels] = useState<string[] | null>(null);
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsNote, setModelsNote] = useState<string | null>(null);
   const preset = AI_PRESETS.find((p) => p.id === provider.preset);
 
   function startEdit(k: AiProvider['keys'][number]) {
@@ -492,13 +612,29 @@ function ProviderCard({
     setEditDraft({ label: k.label, value: k.value });
   }
 
-  function saveKeyEdit(k: AiProvider['keys'][number]) {
+  function saveKeyEdit(k: AiKey) {
     const value = editDraft.value.trim();
     if (!value) return;
-    onChange({
-      keys: provider.keys.map((x) => (x.id === k.id ? { ...x, label: editDraft.label.trim() || x.label, value } : x)),
-    });
+    const label = editDraft.label.trim() || k.label;
+    onCommitKeys(
+      provider.keys.map((x) => (x.id === k.id ? { ...x, label, value } : x)),
+      `Key “${label || 'key'}” replaced`
+    );
     setEditing(null);
+  }
+
+  async function loadModels() {
+    setModelsBusy(true);
+    setModelsNote(null);
+    const r = await fetchAiModels({ provider });
+    setModelsBusy(false);
+    if (r.ok && r.models.length) {
+      setModels(r.models);
+      setModelsNote(r.note ?? `${r.models.length} model(s) this account can use`);
+    } else {
+      setModels(r.models.length ? r.models : null);
+      setModelsNote(r.message ?? r.note ?? 'The provider gave no model list.');
+    }
   }
 
   function applyPreset(id: AiPresetId) {
@@ -516,9 +652,14 @@ function ProviderCard({
   function addKey() {
     const value = newKey.value.trim();
     if (!value) return;
-    onChange({
-      keys: [...provider.keys, { id: newId('key'), label: newKey.label.trim() || `key-${provider.keys.length + 1}`, value }],
-    });
+    const label = newKey.label.trim() || `key-${provider.keys.length + 1}`;
+    // Written straight to the server: a key that only lives in this form is a
+    // key students cannot use, and "Test says ✅ while the AI still fails" is
+    // what that looks like from the outside.
+    onCommitKeys(
+      [...provider.keys, { id: newId('key'), label, value }],
+      `Key “${label}” added to “${provider.label}”`
+    );
     setNewKey({ label: '', value: '' });
   }
 
@@ -565,8 +706,43 @@ function ProviderCard({
           />
         </label>
         <label className="block">
-          <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Model</span>
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Model</span>
+            <button
+              type="button"
+              onClick={() => void loadModels()}
+              disabled={modelsBusy}
+              title="Ask this provider which models your key can use right now"
+              className="rounded-lg bg-white px-2 py-0.5 text-[10px] font-black text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {modelsBusy ? 'Reading…' : '🔄 Live models'}
+            </button>
+          </span>
           <input value={provider.model} onChange={(e) => onChange({ model: e.target.value })} placeholder={preset?.defaultModel || 'model-id'} className="mt-1 w-full rounded-xl border-0 bg-white px-3 py-2 font-mono text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-400" />
+          {models && (
+            <select
+              value={models.includes(provider.model) ? provider.model : ''}
+              onChange={(e) => {
+                const id = e.target.value;
+                if (!id) return;
+                onCommitPatch({ model: id }, `Model set to “${id}” on “${provider.label}”`);
+              }}
+              className="mt-1 w-full rounded-xl border-0 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-400"
+            >
+              <option value="">{`Pick from ${models.length} live model(s)…`}</option>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+          {models && !models.includes(provider.model) && (
+            <p className="mt-1 rounded-lg bg-red-50 px-2 py-1 text-[10px] font-bold text-red-700">
+              ⚠️ “{provider.model || '(empty)'}” is not in this account’s live list — the provider will refuse it (usually HTTP 410 “end of life”). Pick one above.
+            </p>
+          )}
+          {modelsNote && <p className="mt-1 text-[10px] font-semibold text-slate-400">{modelsNote}</p>}
         </label>
       </div>
 
@@ -596,7 +772,20 @@ function ProviderCard({
 
       {/* Key pool */}
       <div className="mt-2">
-        <p className="text-[10px] font-black uppercase tracking-wide text-slate-400">Key pool ({provider.keys.length})</p>
+        <p className="text-[10px] font-black uppercase tracking-wide text-slate-400">
+          Key pool ({provider.keys.length})
+          <span className="ml-1 font-semibold normal-case tracking-normal text-slate-400">
+            — added and removed here, saved to the server on the spot
+          </span>
+        </p>
+        {trashCount > 0 && (
+          <button
+            onClick={onOpenBin}
+            className="mt-1 flex w-full items-center gap-1.5 rounded-lg bg-amber-50 px-2 py-1 text-left text-[10px] font-bold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+          >
+            🗑 {trashCount} deleted key{trashCount === 1 ? '' : 's'} waiting in the Recycle bin — restore or delete for good
+          </button>
+        )}
         <div className="mt-1 space-y-1.5">
           {provider.keys.map((k) =>
             editing === k.id ? (
@@ -626,7 +815,7 @@ function ProviderCard({
                   </button>
                 </div>
                 <p className="mt-1 text-[10px] font-semibold text-slate-400">
-                  Replace this key’s value (and label if you like) — then hit 💾 and Save AI settings.
+                  Replace this key’s value (and label if you like) — the key pool saves itself, no 💾 needed.
                 </p>
               </div>
             ) : (
@@ -635,7 +824,7 @@ function ProviderCard({
                   {k.label || 'key'}
                 </span>
                 <code className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold text-slate-500">
-                  {revealed[k.id] ? k.value : maskForDisplay(k.value)}
+                  {revealed[k.id] ? k.value : maskKeyForDisplay(k.value)}
                 </code>
                 <button onClick={() => setRevealed((r) => ({ ...r, [k.id]: !r[k.id] }))} className="shrink-0 rounded px-1.5 py-1 text-[11px] font-black text-slate-400 hover:bg-slate-100" title="Show/hide key">
                   {revealed[k.id] ? '🙈' : '👁'}
@@ -654,9 +843,9 @@ function ProviderCard({
                 {testing === k.id ? '…' : 'Test'}
               </button>
                 <button
-                  onClick={() => onChange({ keys: provider.keys.filter((x) => x.id !== k.id) })}
+                  onClick={() => onRemoveKey(k)}
                   className="shrink-0 rounded px-1.5 py-1 text-[11px] font-black text-red-400 hover:bg-red-50"
-                  title="Remove key"
+                  title="Remove key (goes to the Recycle bin)"
                 >
                   ✕
                 </button>
@@ -689,8 +878,5 @@ function ProviderCard({
   );
 }
 
-function maskForDisplay(value: string): string {
-  const v = value.trim();
-  if (v.length <= 8) return '••••';
-  return `${v.slice(0, 4)}••••${v.slice(-4)}`;
-}
+// The masking rule lives in aiSettings.ts (maskKeyForDisplay) so the AI screens
+// and the Recycle bin cannot drift apart about what they show.
