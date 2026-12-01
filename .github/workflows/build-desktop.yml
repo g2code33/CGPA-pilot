@@ -175,21 +175,54 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EP_GH_IGNORE_TIME: 'true'
 
+      - name: Recover the release if publishing failed
+        if: failure()
+        shell: bash
+        # electron-builder builds AND publishes in one command, so a GitHub API
+        # hiccup in the publish half throws away a SUCCESSFUL desktop build —
+        # and on the ubuntu leg it used to take the Android APK with it, because
+        # every later step is skipped on failure (v1.0.31 shipped Windows-only
+        # for exactly that reason). The installers are still sitting in dist/,
+        # so re-upload them idempotently instead of rebuilding for 8 minutes.
+        run: |
+          set -e
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if [ ! -d dist ]; then echo "No dist/ — the build itself failed, nothing to recover."; exit 0; fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG does not exist — creating it."
+            gh release create "$TAG" --title "$VERSION" --notes "CGPA Pilot $VERSION" || true
+          fi
+          shopt -s nullglob
+          # Installers FIRST, and the update manifests only alongside them: a
+          # latest*.yml naming an asset that is not on the release makes the
+          # in-app updater fail on every desktop — far worse than a release that
+          # simply has no linux artifact yet.
+          files=(dist/*.AppImage dist/*.deb dist/*.rpm dist/*.exe dist/*.dmg)
+          if [ ${#files[@]} -eq 0 ]; then echo "No installers in dist/ to upload."; exit 0; fi
+          files+=(dist/*.blockmap dist/latest*.yml dist/*.yaml)
+          for f in "${files[@]}"; do
+            [ -e "$f" ] || continue
+            echo "Uploading $(basename "$f") to $TAG ..."
+            gh release upload "$TAG" "$f" --clobber
+          done
+          echo "Recovered the desktop assets onto $TAG."
+
       - name: Set up Node 22 (Capacitor)
-        if: matrix.os == 'ubuntu-latest'
+        if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Set up JDK 21
-        if: matrix.os == 'ubuntu-latest'
+        if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
       - name: Prefer the runner's Android SDK
-        if: matrix.os == 'ubuntu-latest'
+        if: always() && matrix.os == 'ubuntu-latest'
         # The ubuntu runner ships an Android SDK ($ANDROID_HOME, licenses already
         # accepted) and this project only needs a platform matching `compileSdkVersion`
         # from android/variables.gradle. Use it when it is there.
@@ -213,11 +246,11 @@ jobs:
           echo "ANDROID_SDK_FALLBACK=1" >> "$GITHUB_ENV"
 
       - name: Set up Android SDK
-        if: matrix.os == 'ubuntu-latest' && env.ANDROID_SDK_FALLBACK == '1'
+        if: always() && matrix.os == 'ubuntu-latest' && env.ANDROID_SDK_FALLBACK == '1'
         uses: android-actions/setup-android@v3
 
       - name: Build Android release APK
-        if: matrix.os == 'ubuntu-latest'
+        if: always() && matrix.os == 'ubuntu-latest'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -239,7 +272,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
       - name: Upload Android APK to release
-        if: matrix.os == 'ubuntu-latest'
+        if: always() && matrix.os == 'ubuntu-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
