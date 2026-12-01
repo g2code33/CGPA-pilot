@@ -177,46 +177,203 @@ body {
 }
 
 @media print {
-  body {
-    background: #fff;
-  }
+  /* ── 1. THE PAGE ITSELF ─────────────────────────────────────────────────
+     Only the print root may exist on paper.
 
-  /* Hide the live application entirely while printing a scoped sheet. */
-  .app-root {
+     `.app-root` is NOT the whole document: `#root` is `height: 100%`, and
+     full-screen surfaces mount BESIDE it (the Sky Dash splash returns its own
+     root element, dialogs/portals attach to document.body). Hiding only
+     `.app-root` therefore left a full first page of `#root` — Chrome resolves
+     `height:100%` against the PAGE box when printing, so an empty 100%-tall
+     div is a whole sheet of paper — and pushed the actual report to page 2.
+     When the splash was still on screen that page even carried its gradient.
+     That is the "free space at the top of every print / a blank first page"
+     bug, and it affected EVERY print surface at once. */
+  html,
+  body {
+    height: auto !important;
+    background: #fff !important;
+    overscroll-behavior-y: auto;
+  }
+  /* Gated on the sheet the engine composed — NOT unconditional. Ctrl+P without
+     a print button used to print a BLANK page: the app was hidden, the print
+     root was empty, and nothing said so. With the gate, a direct print keeps
+     the live content (its own `.no-print` chrome already stripped) and only the
+     engine's path swaps the document for a sheet. */
+  body[data-print-scope='sheet'] > :not(#cgpa-print-root) {
     display: none !important;
   }
-  #cgpa-print-root {
+  body[data-print-scope='sheet'] #cgpa-print-root {
     display: block !important;
+  }
+
+  /* Chrome drops element backgrounds unless "Background graphics" is on, and
+     half this UI is a tone chip (amber = warning, emerald = on track). Ask for
+     exact colour so a printed sheet still says what the screen said. */
+  #cgpa-print-root {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .no-print {
     display: none !important;
   }
 
-  /* A4 page setup. The fixed branded letterhead (~13mm tall) is anchored at
-     the top of the paper and the fixed "Generated with CGPA PILOT" footer at
-     the bottom. The generous 22mm top / 16mm bottom margins keep EVERY page's
-     content clear of BOTH, so the header and footer can never overlap the
-     main info (no per-page padding tricks needed). */
+  /* A4 page setup. The fixed branded letterhead (~11mm tall) repeats on every
+     page and the fixed footer sits at the bottom; the margins below keep each
+     page's content clear of BOTH. Kept as tight as that allows: every
+     millimetre of top margin is dead space on a one-page sheet. */
+  /* Margins are for the PRINTER, not for the letterhead: the header and footer
+     are in flow (see `.print-frame`), so nothing here has to be reserved for
+     them and no page starts with a dead band. Kept at the smallest size most A4
+     printers handle without clipping — anything larger is pure free space. */
   @page {
     size: A4;
-    margin: 22mm 14mm 16mm 14mm;
+    margin: 11mm 11mm 11mm 11mm;
   }
-  html,
-  body {
-    background: #fff;
+  /* THE PAGE FRAME. A one-row wrapper table whose <thead>/<tfoot> hold the
+     letterhead bands: `table-header-group` / `table-footer-group` make Chromium
+     and Firefox repeat those rows on EVERY page as part of the layout, which is
+     how branding reaches page 2+ without a `position: fixed` overlay covering
+     the content and without spending a margin on it. Each SECTION is its own
+     row, and every row is deliberately breakable — one can hold a multi-page
+     table — while a forced break lands between rows, where browsers honour it
+     and never inside a cell, where they do not. */
+  #cgpa-print-root .print-frame {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    border-spacing: 0;
+    table-layout: fixed;
+    /* The sheet's tables are 10.5px; the FRAME is not one of them — without
+       this, wrapping the document in a table would silently shrink the whole
+       page to table size. */
+    font-size: inherit;
+  }
+  #cgpa-print-root .print-frame > thead {
+    display: table-header-group;
+  }
+  #cgpa-print-root .print-frame > tfoot {
+    display: table-footer-group;
+  }
+  /* A rule for report rows must not frame the whole page. */
+  #cgpa-print-root .print-frame > tr,
+  #cgpa-print-root .print-frame > tbody > tr,
+  #cgpa-print-root .print-frame > thead > tr,
+  #cgpa-print-root .print-frame > tfoot > tr {
+    border: 0 !important;
+    background: transparent !important;
+  }
+  /* The sheet keeps a REPORT row unbreakable — wrong for the frame's own rows,
+     each of which can hold a whole multi-page table. Left unoverridden, a long
+     section is pushed whole onto the next page and clipped at the foot. */
+  #cgpa-print-root .print-frame > tr,
+  #cgpa-print-root .print-frame > tbody > tr {
+    page-break-inside: auto;
+    break-inside: auto;
+  }
+  #cgpa-print-root .print-frame > tbody > tr > td {
+    page-break-inside: auto;
+    break-inside: auto;
+  }
+  #cgpa-print-root .print-frame td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    vertical-align: top;
+  }
+  /* Section rhythm. A <tr> ignores margins, so the gap between blocks of a
+     report lives as padding on the cell — 12px below, and 7px above only for
+     the first row (which carries the title). */
+  #cgpa-print-root .print-frame > tbody > tr > td.print-content {
+    padding-top: 2px;
+    padding-bottom: 12px;
+  }
+  #cgpa-print-root .print-frame > tbody > tr:first-child > td.print-content {
+    padding-top: 7px;
   }
   #cgpa-print-root {
     color: #0f172a;
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.45;
   }
+
+  /* ── 2. SCREEN LAYOUT MUST NOT SURVIVE ONTO PAPER ───────────────────────
+     printSection() CLONES live DOM, so the utilities that make a phone screen
+     look right come along: `min-h-[60vh]` panels become half a page of empty
+     colour, `sticky`/`fixed` bars pin themselves over the text, `overflow-auto`
+     scroll containers CLIP their rows (the rest of the table simply vanishes),
+     shadows print as grey smudges and a 3xl display number wastes a third of
+     the sheet. Neutralise all of it inside the print root — on A4 everything
+     is content-height, in flow, unclipped and flat. */
+  body [class*='min-h-'],
+  body [class*='h-full'],
+  body [class*='h-screen'],
+  body [class*='h-dvh'],
+  body [class*='flex-1'],
+  body [class*='grow'] {
+    min-height: 0 !important;
+    height: auto !important;
+    flex-grow: 0 !important;
+  }
+  body [class*='sticky'],
+  body [class*='fixed'] {
+    position: static !important;
+  }
+  body [class*='overflow-'] {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  body [class*='bg-gradient'],
+  body [class*='backdrop-blur'] {
+    background-image: none !important;
+    backdrop-filter: none !important;
+  }
+  /* A panel painted with a brand GRADIENT is the worst offender: on screen it
+     is a hero band, on paper it is a full page of solid indigo (Next-Semester's
+     plan card is exactly that), and its text is `text-white`, so removing the
+     wash alone would leave white writing on white paper. Strip the wash from
+     the whole panel and give its white text ink — tones that were already dark
+     keep their colour, so a sheet still says "amber = warning". */
+  body [class*='bg-gradient'],
+  body [class*='bg-gradient'] * {
+    background-image: none !important;
+    background-color: transparent !important;
+  }
+  body [class*='bg-gradient'],
+  body [class*='bg-gradient'] [class*='text-white'] {
+    color: #0f172a !important;
+  }
+  #cgpa-print-root * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  /* Oversized on-screen type is the other half of "free space": a 36px hero
+     number on paper pushes the table off the page. Cap it, keep it dominant. */
+  body [class*='text-3xl'],
+  body [class*='text-4xl'],
+  body [class*='text-5xl'],
+  body [class*='text-6xl'] {
+    font-size: 20px !important;
+    line-height: 1.15 !important;
+  }
+  body [class*='py-6'],
+  body [class*='py-8'],
+  body [class*='py-10'],
+  body [class*='p-6'],
+  body [class*='p-8'] {
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+  }
+
+  /* ── 3. FLOW, BREAKS, TABLES ──────────────────────────────────────────── */
   #cgpa-print-root h1,
   #cgpa-print-root h2,
   #cgpa-print-root h3 {
     page-break-after: avoid;
+    break-after: avoid-page;
   }
-  /* Typography polish: never strand a single line at a page edge. */
+  /* Never strand a single line at a page edge. */
   #cgpa-print-root p {
     orphans: 2;
     widows: 2;
@@ -224,23 +381,16 @@ body {
   #cgpa-print-root table {
     width: 100%;
     border-collapse: collapse;
-    page-break-inside: auto;
     font-size: 10.5px;
   }
   #cgpa-print-root tr {
     page-break-inside: avoid;
+    break-inside: avoid;
   }
   /* Table header rows repeat on every page the table spans. */
   #cgpa-print-root thead {
     display: table-header-group;
   }
-  /* Wide on-screen tables must never be clipped on paper — let them spill
-     to their natural width instead of scrolling. */
-  #cgpa-print-root .overflow-x-auto {
-    overflow: visible !important;
-  }
-  /* Headers: allow wrap (no nowrap) + a bold rule that prints even when the
-     browser is set to omit background graphics. */
   #cgpa-print-root th {
     white-space: normal !important;
     font-size: 9px !important;
@@ -251,40 +401,118 @@ body {
   #cgpa-print-root tbody tr {
     border-bottom: 1px solid #cbd5e1 !important;
   }
+  #cgpa-print-root tbody tr:nth-child(even) {
+    background: #f8fafc;
+  }
   #cgpa-print-root td {
     vertical-align: top;
+    padding: 4px 6px;
   }
-  /* Screen-only controls (print buttons, 💡 icons, toggles) never reach paper. */
+  /* Screen-only controls never reach paper. */
   #cgpa-print-root button {
     display: none !important;
   }
-  /* Section cards get a visible frame on paper. */
-  #cgpa-print-root .print-sheet {
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
+  /* A cloned field is DATA on paper, not a widget: draw it as bold inline text
+     (no box, no caret, no grey disabled wash) so "Assumed GPA 4.00" reads as a
+     value the sheet is asserting rather than an empty input waiting to be
+     filled in. */
+  #cgpa-print-root input,
+  #cgpa-print-root textarea,
+  #cgpa-print-root select {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    border: 0 !important;
+    background: transparent !important;
+    padding: 0 !important;
+    color: #0f172a !important;
+    font: inherit !important;
+    font-weight: 800 !important;
+    width: auto !important;
+    max-width: 100% !important;
+  }
+  #cgpa-print-root select {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   #cgpa-print-root svg {
     max-width: 100%;
     height: auto;
     page-break-inside: avoid;
+    break-inside: avoid;
   }
+  /* A report section must NOT be unbreakable: `page-break-inside: avoid` on a
+     block taller than the space left on the page sends the WHOLE block to the
+     next page, which is precisely the half-empty sheet people see on multi-
+     section reports. Only small units (cards, rows, the disclaimer) are
+     atomic; a long section may split, and its rows keep each other intact. */
   #cgpa-print-root .print-block {
+    margin-bottom: 12px;
+  }
+  /* The summary figures must stay together — a 3-up row split across pages
+     (2 here, 1 on the next sheet) reads as a mistake. */
+  #cgpa-print-root .print-metrics {
     page-break-inside: avoid;
-    margin-bottom: 14px;
+    break-inside: avoid;
   }
-  /* The disclaimer stays with the document, not stranded alone. */
-  #cgpa-print-root .print-disclaimer {
-    page-break-inside: avoid;
-    margin-top: 12px;
-  }
-  #cgpa-print-root .print-page-break {
-    page-break-before: always;
-  }
+  /* NOT break-avoiding: a print-card wraps a whole table (the What-If and
+     Next-Semester sheets do exactly that), and "avoid" on a block taller than
+     the space left moves ALL of it to the next page — which is the half-empty
+     sheet people are complaining about. The rows inside are what must stay
+     whole, and `tr` already says so. */
   #cgpa-print-root .print-card {
     border: 1px solid #cbd5e1;
     border-radius: 8px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
+    padding: 8px 10px;
+  }
+  #cgpa-print-root .print-sheet {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+  }
+  #cgpa-print-root .print-disclaimer {
+    page-break-inside: avoid;
+    break-inside: avoid;
+    margin-top: 10px;
+  }
+  #cgpa-print-root .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  /* ── 4. THE SHEET ITSELF ────────────────────────────────────────────────
+     A titled document, not a screenshot: title left, institution/programme/
+     version right, on a rule. Without it a printed page began with a bare
+     table and no way to tell which scenario it was. */
+  #cgpa-print-root .print-title {
+    /* the sheet's own masthead: it must read as the top of a DOCUMENT, not as
+       a paragraph that happens to be bold */
+    margin-top: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 9px;
+    padding-bottom: 5px;
+    border-bottom: 1.5px solid #0f172a;
+  }
+  #cgpa-print-root .print-title h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: 0.2px;
+    line-height: 1.2;
+  }
+  #cgpa-print-root .print-title-meta {
+    font-size: 9px;
+    font-weight: 700;
+    color: #475569;
+    text-align: right;
+    line-height: 1.35;
+  }
+  #cgpa-print-root .print-content {
+    padding-top: 1px;
+  }
+  #cgpa-print-root .print-content > *:first-child {
+    margin-top: 0;
   }
 }
 

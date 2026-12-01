@@ -75,7 +75,10 @@ test('summary report includes key figures, target/projection labels and curricul
 
 test('pilot brief report is concise but complete', () => {
   const html = pilotBriefReport(m).html;
-  assert.match(html, /Pilot Brief/);
+  // The heading is the SHEET's job now (buildPrintDocument titles it from
+  // `branding.title`); repeating "Pilot Brief" as an <h2> under that <h1> was
+  // the duplicated-title look people called "not nice".
+  assert.doesNotMatch(html, /Pilot Brief/);
   assert.match(html, /3\.00/);
   assert.match(html, /3\.60/);
   assert.match(html, /PharmD 2026\/27/);
@@ -98,4 +101,53 @@ test('no print document requests or shows personal-data fields', () => {
   for (const banned of ['student id', 'student name', 'email', 'phone number', '<input', 'password', 'account name']) {
     assert.ok(!joined.includes(banned), `print output must not contain "${banned}"`);
   }
+});
+
+// ── paper discipline: no empty frames, no duplicated titles ───────────────
+//
+// The print complaints were about SPACE, not data: a ruled table header with
+// nothing under it, a <ul> with no items, and the sheet title "Summary"
+// repeated by an inner heading right below it. All three are the composer's
+// doing, so they are the composer's contract.
+
+test('an empty section says so in a line instead of printing a blank frame', async () => {
+  const print = await import('../src/services/scopedPrint.ts');
+  const empty = print.htmlTable(['Course', 'Credits', 'Target grade'], []);
+  assert.doesNotMatch(empty, /<table/, 'no table element at all — a table with no body is a header rule over empty paper');
+  assert.match(empty, /Nothing in this section yet/);
+  const filled = print.htmlTable(['Course', 'Credits'], [['MTH 201', '3']]);
+  assert.match(filled, /<table>/);
+});
+
+test('summary and pilot brief do not repeat the sheet title', () => {
+  const summary = summaryReport(m).html;
+  const brief = pilotBriefReport(m).html;
+  // buildPrintDocument() already prints <h1>{title}</h1>; a second heading with
+  // the same words is what "the appearance is not nice" looked like.
+  assert.doesNotMatch(summary, /Print Summary|<h2/);
+  assert.doesNotMatch(brief, /Pilot Brief|<h2/);
+  // …but the MULTI-section report must keep per-block headings, since its
+  // single sheet title ("Full Report") says nothing about each block.
+  const full = fullReport(m);
+  assert.match(full[0].html, /Summary<\/h2>/);
+  assert.match(full.at(-1).html, /Pilot brief<\/h2>/);
+});
+
+test('a brief with nothing in it never prints an empty bullet list', () => {
+  const html = pilotBriefReport({ ...m, brief: [] }).html;
+  assert.doesNotMatch(html, /<ul/, 'an empty <ul> is whitespace with a hanging indent');
+  assert.match(html, /No brief yet/);
+});
+
+test('metric cards flex instead of leaving empty grid cells', async () => {
+  const print = await import('../src/services/scopedPrint.ts');
+  const row = print.metricGrid([
+    { label: 'a', value: '1' },
+    { label: 'b', value: '2' },
+    { label: 'c', value: '3' },
+    { label: 'd', value: '4' }, // 4 items in a 3-col grid = 2 empty cells
+  ]);
+  assert.match(row, /display:flex;flex-wrap:wrap/, 'a 3-column grid leaves HOLES on the last row');
+  assert.match(row, /flex:1 1 28%/, 'cards must fill the row they are on');
+  assert.equal((row.match(/class="print-card"/g) ?? []).length, 4);
 });

@@ -348,26 +348,6 @@ export function AiAssistant({
         </div>
       )}
 
-      {error && (
-        <div className="mt-2 flex shrink-0 items-start gap-2 rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200">
-          <span className="text-base leading-none">⚠️</span>
-          <p className="flex-1 text-[11px] font-semibold leading-relaxed text-amber-800">
-            {error.message}
-            {error.retry && (
-              <button
-                onClick={() => void send(error.retry!.text, error.retry!.images)}
-                className="ml-2 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-black text-white hover:bg-amber-700"
-              >
-                ↻ Retry
-              </button>
-            )}
-          </p>
-          <button onClick={() => setError(null)} className="text-xs font-black text-amber-400 hover:text-amber-600" aria-label="Dismiss warning">
-            ✕
-          </button>
-        </div>
-      )}
-
       {/* ── Conversation — the ONLY part that scrolls ───────────────────── */}
       <div ref={listRef} className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl bg-white p-3 ring-1 ring-slate-200">
         <div className="space-y-2.5">
@@ -388,6 +368,40 @@ export function AiAssistant({
           {messages.map((m, i) => (
             <MsgBubble key={m.id} role={m.role} text={m.text} images={m.images} />
           ))}
+          {/* A failed turn leaves the question ORPHANED — three of your
+              messages and no reply reads as a broken app, and once the warning
+              above is dismissed there is no trace of what went wrong. So the
+              error is a bubble IN the thread, where the answer should be: the
+              exchange stays readable, and the retry belongs to the question it
+              retries. It is state, not a stored message — the provider never
+              sees it in the history it is sent. */}
+          {error && !thinking && (
+            <div className="flex justify-start">
+              <div className="flex max-w-[85%] items-start gap-2 rounded-2xl rounded-bl-md bg-amber-50 px-3.5 py-2.5 ring-1 ring-amber-200">
+                <span className="text-[13px] leading-snug" aria-hidden>
+                  ⚠️
+                </span>
+                <p className="flex-1 text-[11px] font-semibold leading-relaxed text-amber-800">
+                  {error.message}
+                  {error.retry && (
+                    <button
+                      onClick={() => void send(error.retry!.text, error.retry!.images)}
+                      className="ml-2 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-black text-white transition hover:bg-amber-700 active:scale-[0.98]"
+                    >
+                      ↻ Retry
+                    </button>
+                  )}
+                </p>
+                <button
+                  onClick={() => setError(null)}
+                  className="text-xs font-black text-amber-400 transition hover:text-amber-600"
+                  aria-label="Dismiss warning"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
           {thinking && (
             <div className="flex justify-start">
               <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-slate-100 px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-800 ring-1 ring-slate-200/60">

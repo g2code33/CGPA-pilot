@@ -5,7 +5,7 @@ import { ideaTip } from '../infoTips';
 import { buildFlightPath } from '../services/flightPathService';
 import { classifyCgpa } from '../services/classificationService';
 import { progressThrough } from '../services/structureService';
-import { printFileName, printSection, printHtml, type PrintBranding } from '../services/scopedPrint';
+import { copyFormState, printFileName, printSection, printHtml, type PrintBranding } from '../services/scopedPrint';
 import { printAppLogo, tagline } from '../config/branding';
 import { getRuntimeCatalog } from '../config/runtime';
 import { permissionOn } from '../permissions';
@@ -38,10 +38,19 @@ const PAD_R = 18;
 const PAD_T = 20;
 const PAD_B = 40;
 
-/** Clone an element for the "print entire page" sheet, dropping screen-only bits. */
+/**
+ * Clone an element for the "print entire page" sheet, dropping screen-only bits.
+ *
+ * `copyFormState` is not optional here: this branch builds its OWN clone (it
+ * concatenates several refs) instead of going through printSection, and a
+ * cloneNode() of the Flight Path panel serialises the assumed-GPA / credits /
+ * semesters inputs EMPTY — the sheet then documents a scenario with no numbers
+ * in it, which is worse than not printing at all.
+ */
 function cleanSheet(el: HTMLElement | null): string | null {
   if (!el) return null;
   const c = el.cloneNode(true) as HTMLElement;
+  copyFormState(el, c);
   c.classList.remove('no-print');
   c.querySelectorAll('.no-print').forEach((n) => n.remove());
   return c.outerHTML;

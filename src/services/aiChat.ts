@@ -228,10 +228,8 @@ export async function sendAiMessage(input: AiSendInput): Promise<AiSendResult> {
   if (res.ok && doc?.ok && typeof doc.text === 'string') {
     return { ok: true, text: doc.text, provider: doc.provider, model: doc.model, ms: doc.ms };
   }
-  const known = ['ai-unavailable', 'no-provider', 'no-keys', 'rate-limited', 'bad-request', 'provider-error'] as const;
-  type AiErrorCode = (typeof known)[number];
   const raw = doc?.error ?? 'offline';
-  const code: AiErrorCode = (known as readonly string[]).includes(raw) ? (raw as AiErrorCode) : 'provider-error';
+  const code = isKnownAiError(raw) ? raw : 'provider-error';
   return {
     ok: false,
     code,
@@ -275,14 +273,66 @@ function takeFrame(buf: { s: string }): SseFrame | null {
 
 type AiSendError = Extract<AiSendResult, { ok: false }>;
 
-function mapStreamError(code: string, message: string, retryAfterSec?: number): AiSendResult {
-  // Students always get a calm, actionable message — never provider JSON.
-  const known = ['ai-unavailable', 'no-provider', 'no-keys', 'rate-limited', 'bad-request', 'service-error'] as const;
-  const isKnown = (known as readonly string[]).includes(code);
+/**
+ * The codes the client may PASS THROUGH as `code`. Kept identical to the
+ * `AiSendResult` union on purpose — claiming a code the union does not have
+ * would put a value in state that no `switch` in the UI handles.
+ */
+const AI_ERROR_CODES = [
+  'offline',
+  'service-error',
+  'ai-unavailable',
+  'no-provider',
+  'no-keys',
+  'rate-limited',
+  'bad-request',
+  'provider-error',
+  'direct-error',
+  'interrupted',
+] as const satisfies readonly AiSendError['code'][];
+
+/**
+ * Codes whose MESSAGE the Worker wrote for a screen. Broader than the list
+ * above: `use-direct` is a real Worker answer (`worker/src/ai.ts`) that has no
+ * client code of its own, and dropping it from THIS list is what threw away
+ * its sentence — the code can be normalized, the text may not be.
+ */
+const AI_MESSAGE_CODES = [...AI_ERROR_CODES, 'use-direct'] as const;
+
+function isKnownAiError(code: string | undefined): code is AiSendError['code'] {
+  return !!code && (AI_ERROR_CODES as readonly string[]).includes(code);
+}
+
+function keepsItsMessage(code: string | undefined): boolean {
+  return !!code && (AI_MESSAGE_CODES as readonly string[]).includes(code);
+}
+
+/**
+ * Turn an upstream failure into the student-facing error.
+ *
+ * The Worker's message is ALWAYS kept: it is the one text that says what
+ * actually happened ("NVIDIA retired this model — change the Model id", "the
+ * key was rejected", "out of credit"). Rewriting it by code is what turned a
+ * precise diagnosis into "The AI service hit a snag. Please try again in a
+ * moment." — the message in the screenshot that made a configuration problem
+ * look like a server outage, to the student AND to the administrator reading
+ * over their shoulder. An unknown code still normalizes to `provider-error`, so
+ * nothing downstream has to learn new codes; only the wording is guarded.
+ */
+function mapStreamError(code: string, message: string, retryAfterSec?: number, httpStatus?: number): AiSendResult {
+  const text =
+    (keepsItsMessage(code) ? message : '')?.trim() ||
+    // An unrecognized code is still worth its sentence — the Worker only ever
+    // writes sentences meant for a screen, and boilerplate is what made a
+    // configuration problem look like an outage.
+    (message?.trim() && `The AI provider could not answer: ${message.trim()}`) ||
+    (httpStatus
+      ? `The AI service answered with HTTP ${httpStatus} and no explanation — a server-side failure, not your question. The administrator's AI Monitor error log has the detail.`
+      : 'The AI service could not complete the request. Please try again.');
   const out: AiSendError = {
     ok: false,
-    code: isKnown ? (code as AiSendError['code']) : 'provider-error',
-    message: isKnown ? message : 'The AI service hit a snag. Please try again in a moment.',
+    code: isKnownAiError(code) ? code : 'provider-error',
+    message: text,
   };
   if (retryAfterSec) out.retryAfterSec = retryAfterSec;
   return out;
@@ -363,7 +413,12 @@ export async function streamAiMessage(input: AiSendInput, h: AiStreamHandlers): 
         doc = null;
       }
     }
-    return mapStreamError(doc?.error ?? 'provider-error', doc?.message ?? `The AI request failed (HTTP ${res.status}).`, doc?.retryAfterSec);
+    // A body we cannot parse (a crashed Worker, an HTML error page, a proxy
+    // timeout) used to arrive as an empty message and be replaced by boilerplate.
+    if (!doc && text.trim() && !text.trimStart().startsWith('<')) {
+      return mapStreamError('provider-error', text.trim().slice(0, 300), undefined, res.status);
+    }
+    return mapStreamError(doc?.error ?? 'provider-error', doc?.message ?? '', doc?.retryAfterSec, res.status);
   }
 
   // Consume the SSE stream.
@@ -388,7 +443,11 @@ export async function streamAiMessage(input: AiSendInput, h: AiStreamHandlers): 
           continue;
         }
         if (frame.event === 'error') {
-          interrupted = (frame.data as { message?: string } | null)?.message ?? 'stream error';
+          // Keep the Worker's wording — a mid-stream provider error is the same
+          // diagnosis as a pre-stream one, and it arrives AFTER tokens have
+          // started, so "please try again" is the only thing the student reads.
+          const data = frame.data as { message?: string; error?: string } | null;
+          interrupted = data?.message?.trim() || data?.error?.trim() || 'stream error';
           continue;
         }
         if (frame.data === '[DONE]') continue;
@@ -409,10 +468,15 @@ export async function streamAiMessage(input: AiSendInput, h: AiStreamHandlers): 
     return { ok: false, code: 'provider-error', message: 'The answer was interrupted before it finished — please try again.' };
   }
   if (interrupted) {
+    // The generic wording is only for the two cases that genuinely have no
+    // diagnosis; anything the Worker actually said is passed through.
+    const generic = interrupted === 'stream error' || interrupted === 'stream-interrupted';
     return {
       ok: false,
       code: 'provider-error',
-      message: interrupted === 'stream-interrupted' ? 'The answer was interrupted before it finished — please try again.' : 'The AI stream failed — please try again.',
+      message: generic
+        ? 'The answer was interrupted before it finished — please try again.'
+        : interrupted,
     };
   }
   if (!full.trim()) {

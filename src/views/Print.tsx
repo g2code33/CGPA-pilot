@@ -2,7 +2,7 @@ import { useDerived } from '../state/derived';
 import { Card, SectionTitle, Note } from '../components/ui';
 import { printAppLogo, tagline } from '../config/branding';
 import { getRuntimeCatalog } from '../config/runtime';
-import { printFileName, printHtml, sectionHeading } from '../services/scopedPrint';
+import { htmlTable, printFileName, printHtml, sectionHeading } from '../services/scopedPrint';
 import {
   summaryReport,
   fullReport,
@@ -117,7 +117,10 @@ export function PrintView() {
       ready: m.hasData,
     },
     {
-      icon: '',
+      // Every other row has an icon; an empty string here made this button's
+      // text sit flush left while its neighbours were indented — the sheet is
+      // the biggest document in the list, so it looked unfinished.
+      icon: '📚',
       title: 'Print Full Report',
       desc: 'Combines summary, flight path & milestones, next-semester plan and pilot brief into one A4 multi-page report.',
       run: () => printHtml(fullReport(m), { ...branding, title: 'Full Report', fileName: printFileName(posLabel, 'Full Report') }),
@@ -134,12 +137,17 @@ export function PrintView() {
           subtitle="Browser-native printing and Save-as-PDF — fully offline, no paid or online service. Each sheet is anonymous; CGPA PILOT collects no name, ID, email, phone or account details."
         />
         <div className="grid gap-2 sm:grid-cols-2">
-          {options.map((o) => (
+          {options.map((o, i) => (
             <button
               key={o.title}
               onClick={o.run}
               disabled={!o.ready}
-              className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50"
+              /* Five cards in a 2-up grid leaves an empty half-row at the
+                 bottom; the widest option (the full report) closes it so the
+                 panel ends flush instead of trailing off into blank space. */
+              className={`flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50 ${
+                i === options.length - 1 && options.length % 2 === 1 ? 'sm:col-span-2' : ''
+              }`}
             >
               {o.icon && <span className="text-xl">{o.icon}</span>}
               <span>
@@ -172,23 +180,10 @@ export function PrintView() {
   );
 }
 
+/** One table builder for every sheet: `htmlTable` escapes values and prints a
+ *  line when there are no rows; this used to be a second copy of it that did
+ *  neither, so an empty milestone list became a ruled header over a blank half
+ *  page. */
 function rowsTable(rows: (string | number)[][], headers = ['Milestone', 'Credits', 'Projected CGPA', 'Required CGPA']) {
-  const head = headers
-    .map(
-      (h) =>
-        `<th style="text-align:left;border-bottom:1px solid #0f172a;padding:4px 6px;font-size:9.5px;text-transform:uppercase;letter-spacing:0.5px;color:#64748b;">${h}</th>`
-    )
-    .join('');
-  const body = rows
-    .map(
-      (r) =>
-        `<tr>${r
-          .map(
-            (c, i) =>
-              `<td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;${i > 0 ? 'text-align:right;' : 'font-weight:600;'}">${c}</td>`
-          )
-          .join('')}</tr>`
-    )
-    .join('');
-  return `<table style="width:100%;border-collapse:collapse;"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  return htmlTable(headers, rows);
 }
