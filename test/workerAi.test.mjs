@@ -1400,3 +1400,203 @@ test('the AI settings document carries the key recycle bin through the server un
   const text = JSON.stringify(await j(res));
   assert.ok(!text.includes('nvapi-deleted'), 'the binned key leaked into the public status');
 });
+
+// ── The provider POOL: one empty key box must not silence the assistant ───
+//
+// Reported live: the chat answered "No API keys are configured for NVIDIA NIM
+// (free) yet" while other enabled providers had working keys, because both chat
+// paths resolved a SINGLE provider (student pick → admin default → first
+// enabled) and stopped there. The admin's next move was to add many keys per
+// provider to spread the load — which the old cursor also undid, since it only
+// advanced when a key FAILED, so every healthy request hammered key #1.
+
+function poolDoc(over = {}) {
+  const nvidia = (keys) => ({
+    id: 'prov-nvidia',
+    preset: 'nvidia-nim',
+    label: 'NVIDIA NIM (free)',
+    type: 'openai-compatible',
+    mode: 'worker',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    keys,
+    enabled: true,
+  });
+  const groq = (keys) => ({
+    id: 'prov-groq',
+    preset: 'groq',
+    label: 'Groq',
+    type: 'openai-compatible',
+    mode: 'worker',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    keys,
+    enabled: true,
+  });
+  return aiSettingsDoc({
+    defaultProviderId: 'prov-nvidia',
+    providers: [nvidia(over.nvidiaKeys ?? []), groq(over.groqKeys ?? [
+      { id: 'g1', label: 'g1', value: 'gsk-one' },
+      { id: 'g2', label: 'g2', value: 'gsk-two' },
+      { id: 'g3', label: 'g3', value: 'gsk-three' },
+    ])],
+  });
+}
+
+const chatBody = { messages: [{ role: 'user', content: 'What is my CGPA?' }] };
+
+test('pool: an empty key box on the default provider falls through to one that works', async () => {
+  const e = env();
+  __resetAi();
+  await worker.fetch(req('/api/admin/ai', { method: 'POST', token: TOKEN, body: poolDoc() }), e);
+  const { f, calls } = mockProvider([{ text: 'Your CGPA is 3.42.' }]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = f;
+  try {
+    const res = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+    const out = await j(res);
+    assert.equal(res.status, 200, JSON.stringify(out));
+    assert.equal(out.provider, 'Groq', 'the answer must come from the provider that has keys');
+    assert.equal(calls.length, 1, 'the keyless provider is not even called');
+    assert.match(calls[0].url, /api\.groq\.com/);
+  } finally {
+    globalThis.fetch = realFetch;
+    __resetAi();
+  }
+});
+
+test('pool: nothing has keys → no-keys, and the message points at the admin console', async () => {
+  const e = env();
+  __resetAi();
+  await worker.fetch(
+    req('/api/admin/ai', { method: 'POST', token: TOKEN, body: poolDoc({ groqKeys: [] }) }),
+    e
+  );
+  const res = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+  const out = await j(res);
+  assert.equal(out.error, 'no-keys');
+  // It used to name only the one provider it had looked at, which sent admins
+  // hunting in the wrong box while the other three were equally empty.
+  assert.match(out.message, /Admin → AI assistant/);
+  assert.doesNotMatch(out.message, /tried POST/);
+});
+
+test('pool: healthy keys take turns — one key is never the whole school’s quota', async () => {
+  const e = env();
+  __resetAi();
+  await worker.fetch(
+    req(
+      '/api/admin/ai',
+      {
+        method: 'POST',
+        token: TOKEN,
+        body: poolDoc({
+          nvidiaKeys: [],
+          groqKeys: [
+            { id: 'g1', label: 'g1', value: 'gsk-one' },
+            { id: 'g2', label: 'g2', value: 'gsk-two' },
+            { id: 'g3', label: 'g3', value: 'gsk-three' },
+          ],
+        })
+      }
+    ),
+    e
+  );
+  const { f, calls } = mockProvider([{ text: 'ok' }]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = f;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const res = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+      assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+    }
+    const auth = calls.map((c) => c.headers.authorization);
+    assert.deepEqual(auth, ['Bearer gsk-one', 'Bearer gsk-two', 'Bearer gsk-three']);
+  } finally {
+    globalThis.fetch = realFetch;
+    __resetAi();
+  }
+});
+
+test('pool: a provider in cooldown hands the NEXT request to a fresh one', async () => {
+  const e = env();
+  __resetAi();
+  const shared = [
+    { id: 'n1', label: 'n1', value: 'nvapi-only' },
+  ];
+  await worker.fetch(
+    req('/api/admin/ai', { method: 'POST', token: TOKEN, body: poolDoc({ nvidiaKeys: shared }) }),
+    e
+  );
+  let n = 0;
+  const calls = [];
+  const f = async (url, opts) => {
+    const u = String(url);
+    calls.push(u);
+    n++;
+    if (u.includes('nvidia')) {
+      return new Response(JSON.stringify({ error: { message: 'rate limit exceeded' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = f;
+  try {
+    const first = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+    assert.equal(first.status, 200, 'request 1 fails over on the spot');
+    calls.length = 0;
+    const second = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+    assert.equal(second.status, 200);
+    assert.ok(!calls.some((u) => u.includes('nvidia')), `the cooling provider was retried anyway: ${calls.join(' , ')}`);
+  } finally {
+    globalThis.fetch = realFetch;
+    __resetAi();
+  }
+});
+
+test('pool: a hard-down account is bounded, so the chat cannot hang on a fan-out', async () => {
+  const e = env();
+  __resetAi();
+  const keys = (p, n) => Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, label: `${p}${i}`, value: `${p}-key-${i}` }));
+  await worker.fetch(
+    req(
+      '/api/admin/ai',
+      {
+        method: 'POST',
+        token: TOKEN,
+        body: poolDoc({ nvidiaKeys: keys('n', 5), groqKeys: keys('g', 5) }),
+      }
+    ),
+    e
+  );
+  const { f, calls } = mockProvider([{ errorStatus: 401, errorMessage: 'Invalid API key provided' }]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = f;
+  try {
+    const res = await worker.fetch(req('/api/ai/chat', { method: 'POST', body: chatBody }), e);
+    const out = await j(res);
+    assert.equal(res.status, 502);
+    assert.equal(out.error, 'provider-error');
+    assert.ok(calls.length <= 8, `${calls.length} provider calls for one student message`);
+    // The student gets the machine code and a sentence; the ADMIN log gets what
+    // was actually tried, in one line — a pool failure with no trace of the
+    // second provider is what made the old "NVIDIA has no keys" reply so
+    // misleading, since nothing said the other three were even looked at.
+    assert.ok(!JSON.stringify(out).includes('tried NVIDIA'), 'provider internals must not reach a student');
+    const log = await worker.fetch(req('/api/admin/errors?limit=5', { token: TOKEN }), e);
+    assert.equal(log.status, 200);
+    const rows = await j(log);
+    const newest = rows.errors[0];
+    assert.equal(newest.code, 'provider-error');
+    assert.match(newest.detail, /tried NVIDIA NIM \(free\), Groq/);
+  } finally {
+    globalThis.fetch = realFetch;
+    __resetAi();
+  }
+});

@@ -9,12 +9,16 @@ import { printFileName, printSection } from '../services/scopedPrint';
 import { printAppLogo, tagline } from '../config/branding';
 import { getRuntimeCatalog } from '../config/runtime';
 import { fmt2, clamp } from '../util/format';
+import { niceChartDomain, scaleToPlot, spreadLabels } from '../services/chartScale';
 
 const COLORS = {
   best: '#10b981', // emerald
   target: '#f59e0b', // amber
   user: '#4f46e5', // indigo
   targetLine: '#ef4444', // red target line
+  ink: '#0f172a',
+  grid: '#e2e8f0',
+  axis: '#94a3b8',
 };
 
 const STATUS_TONE: Record<string, string> = {
@@ -111,7 +115,8 @@ export function Milestones() {
     (s, st) => Math.max(s, st.cumulativeCredits + st.creditsRemainingAfter),
     record.creditHours
   ) - record.creditHours;
-  const W = 720, H = 300, PAD_L = 44, PAD_R = 16, PAD_T = 18, PAD_B = 36;
+  const W = 720, H = 330, PAD_L = 48, PAD_R = 54, PAD_T = 26, PAD_B = 42;
+  const plotBottom = H - PAD_B;
   const points = [{ label: 'Now', projected: record.cgpa ?? 0 }, ...stages.map((s) => ({ label: s.label, projected: s.projected.user }))];
   const n = points.length;
   // The first and last axis labels are centred ON the axis ends, so half of each
@@ -121,12 +126,47 @@ export function Milestones() {
   const axisAnchor = (i: number) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle');
   const axisSize = n > 11 ? 8.5 : 10;
   const xFor = (i: number) => PAD_L + (n <= 1 ? 0 : (i / (n - 1)) * (W - PAD_L - PAD_R));
-  const yFor = (v: number) => PAD_T + (1 - clamp(v, 0, d.maxPoints) / d.maxPoints) * (H - PAD_T - PAD_B);
+  // The axis fits the numbers actually drawn — never the 0–4 grading ceiling.
+  // With the ceiling as the top of the domain, a student holding a 3.10 CGPA
+  // watched three lines pressed into the top sixth of the plot with the whole
+  // bottom half empty, which is exactly what was reported from a phone.
+  const dom = niceChartDomain(
+    [
+      record.cgpa,
+      target,
+      ...stages.flatMap((s) => [s.projected.best, s.projected.target, s.projected.user]),
+    ],
+    { floor: 0, ceiling: d.maxPoints }
+  );
+  const yFor = (v: number) => scaleToPlot(dom, v, PAD_T, plotBottom);
   const pathFor = (key: 'best' | 'target' | 'user') => {
     const start = `${xFor(0).toFixed(1)} ${yFor(record.cgpa ?? 0).toFixed(1)}`;
     const rest = stages.map((s, i) => `${xFor(i + 1).toFixed(1)} ${yFor(s.projected[key]).toFixed(1)}`).join(' L ');
     return `M ${start}${rest ? ' L ' + rest : ''}`;
   };
+  /** The filled wedge under a scenario, so the eye reads a path, not a wire. */
+  const areaFor = (key: 'best' | 'target' | 'user') =>
+    `${pathFor(key)} L ${xFor(n - 1).toFixed(1)} ${plotBottom} L ${xFor(0).toFixed(1)} ${plotBottom} Z`;
+  // Where each series finishes, reused for the chip on the plot AND the value in
+  // the legend, so the two can never disagree.
+  const lastStage = stages[stages.length - 1];
+  const seriesEndsRaw = [
+    { key: 'best' as const, color: COLORS.best, label: `Best case · all ${d.maxPoints.toFixed(2)}`, dashed: false, value: lastStage?.projected.best ?? d.maxPoints },
+    { key: 'target' as const, color: COLORS.target, label: 'Target case · steady required average', dashed: true, value: lastStage?.projected.target ?? target },
+    { key: 'user' as const, color: COLORS.user, label: `Your scenario · ${userGpa.toFixed(2)}`, dashed: false, value: lastStage?.projected.user ?? record.cgpa ?? 0 },
+  ];
+  // Chips are placed by the value each series ends at — and on this chart those
+  // values are deliberately CLOSE, so the labels are separated afterwards or
+  // they stack into one smudge over the graduation point.
+  const seriesEnds = (() => {
+    const ys = spreadLabels(
+      seriesEndsRaw.map((se) => yFor(se.value)),
+      19,
+      PAD_T + 8,
+      plotBottom - 8
+    );
+    return seriesEndsRaw.map((se, i) => ({ ...se, y: ys[i] }));
+  })();
 
   const verdict = analysis.dropVerdict;
 
@@ -263,36 +303,89 @@ export function Milestones() {
             One point per semester ahead — the table below lists each level end plus the semester
             you are acting on, so a point named “L300·S1” is a semester, never a second Level 300.
           </p>
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Milestone scenarios graph">
-            <line x1={PAD_L} x2={W - PAD_R} y1={yFor(target)} y2={yFor(target)} stroke={COLORS.targetLine} strokeWidth={2} />
-            <text x={W - PAD_R} y={yFor(target) - 5} fontSize={11} fill={COLORS.targetLine} fontWeight={800} textAnchor="end">Target {target.toFixed(2)}</text>
-            <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={H - PAD_B} stroke="#cbd5e1" />
-            <line x1={PAD_L} y1={H - PAD_B} x2={W - PAD_R} y2={H - PAD_B} stroke="#cbd5e1" />
-            {Array.from({ length: Math.round(d.maxPoints) + 1 }, (_, g) => g).map((g) => (
-              <text key={g} x={PAD_L - 8} y={yFor(g) + 4} fontSize={10} textAnchor="end" fill="#94a3b8">{g.toFixed(1)}</text>
-            ))}
-            <path d={pathFor('best')} fill="none" stroke={COLORS.best} strokeWidth={2} strokeDasharray="2 0" />
-            <path d={pathFor('target')} fill="none" stroke={COLORS.target} strokeWidth={2.5} strokeDasharray="7 5" />
-            <path d={pathFor('user')} fill="none" stroke={COLORS.user} strokeWidth={2.75} strokeLinejoin="round" />
-            {stages.map((s, i) => (
-              <g key={i}>
-                {s.isLevelEnd && <line x1={xFor(i + 1)} x2={xFor(i + 1)} y1={PAD_T} y2={H - PAD_B} stroke="#e2e8f0" />}
-                {/* the semester being acted on gets a ring, so the graph points
-                    at the same milestone the table row below is named after */}
-                {s.isActedOn && (
-                  <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={7} fill="none" stroke={COLORS.user} strokeWidth={1.6} opacity={0.55} />
-                )}
-                <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={s.isActedOn ? 4.5 : 3.5} fill={COLORS.user} stroke="#fff" strokeWidth={1.2} />
-                <text x={xFor(i + 1)} y={H - PAD_B + 16} fontSize={axisSize} fontWeight={s.isLevelEnd || s.isGraduation || s.isActedOn ? 800 : 600} textAnchor={axisAnchor(i + 1)} fill="#475569">{s.label}</text>
+          <p className="mt-1.5 mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+            CGPA {dom.lo.toFixed(dom.decimals)} – {dom.hi.toFixed(dom.decimals)} · one point = one semester
+          </p>
+          <div className="rounded-2xl bg-gradient-to-b from-slate-50/90 to-white p-1 ring-1 ring-slate-100">
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Milestone scenarios graph">
+              <defs>
+                <linearGradient id="ms-area" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={COLORS.user} stopOpacity="0.26" />
+                  <stop offset="70%" stopColor={COLORS.user} stopOpacity="0.05" />
+                  <stop offset="100%" stopColor={COLORS.user} stopOpacity="0" />
+                </linearGradient>
+                <filter id="ms-glow" x="-40%" y="-40%" width="180%" height="180%">
+                  <feDropShadow dx="0" dy="1.5" stdDeviation="2.2" floodColor={COLORS.user} floodOpacity="0.3" />
+                </filter>
+              </defs>
+
+              {/* Gridlines first: they are the ruler, not the story. */}
+              {dom.ticks.map((t) => (
+                <g key={`g${t}`}>
+                  <line x1={PAD_L} x2={W - PAD_R} y1={yFor(t)} y2={yFor(t)} stroke={COLORS.grid} strokeWidth={1} strokeDasharray={t === dom.lo ? undefined : '2 5'} />
+                  <text x={PAD_L - 9} y={yFor(t) + 3.5} fontSize={10} textAnchor="end" fill={COLORS.axis} fontWeight={700}>
+                    {t.toFixed(dom.decimals)}
+                  </text>
+                </g>
+              ))}
+              {/* Each remaining level gets its own column, so a label can be read
+                  against the segment it names. */}
+              {stages.map((s, i) =>
+                s.isLevelEnd ? (
+                  <line key={`c${i}`} x1={xFor(i + 1)} x2={xFor(i + 1)} y1={PAD_T - 6} y2={plotBottom} stroke={COLORS.grid} strokeWidth={1} />
+                ) : null
+              )}
+
+              {/* The goal, drawn as a real line with a chip — it used to sit at the
+                  top of a 0–4 axis where nothing else reached. */}
+              <line x1={PAD_L} x2={W - PAD_R} y1={yFor(target)} y2={yFor(target)} stroke={COLORS.targetLine} strokeWidth={1.6} strokeDasharray="1 5" strokeLinecap="round" opacity={0.95} />
+              <g>
+                <rect x={PAD_L + 2} y={yFor(target) - 17} width={76} height={15} rx={7.5} fill={COLORS.targetLine} opacity={0.12} />
+                <text x={PAD_L + 8} y={yFor(target) - 6} fontSize={10} fill={COLORS.targetLine} fontWeight={900}>
+                  Target {target.toFixed(2)}
+                </text>
               </g>
+
+              <path d={areaFor('user')} fill="url(#ms-area)" stroke="none" />
+              <path d={pathFor('best')} fill="none" stroke={COLORS.best} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" opacity={0.95} />
+              <path d={pathFor('target')} fill="none" stroke={COLORS.target} strokeWidth={2.6} strokeDasharray="7 5" strokeLinecap="round" />
+              <path d={pathFor('user')} fill="none" stroke={COLORS.user} strokeWidth={3.2} strokeLinejoin="round" strokeLinecap="round" filter="url(#ms-glow)" />
+
+              {stages.map((s, i) => (
+                <g key={i}>
+                  {/* the semester being acted on gets a ring, so the graph points
+                      at the same milestone the table row below is named after */}
+                  {s.isActedOn && (
+                    <>
+                      <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={10} fill="none" stroke={COLORS.user} strokeWidth={1.4} opacity={0.35} />
+                      <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={7} fill="none" stroke={COLORS.user} strokeWidth={1.8} opacity={0.75} />
+                    </>
+                  )}
+                  <circle cx={xFor(i + 1)} cy={yFor(s.projected.user)} r={s.isActedOn ? 4.6 : 3.4} fill={COLORS.user} stroke="#fff" strokeWidth={1.4} />
+                  <text x={xFor(i + 1)} y={plotBottom + 16} fontSize={axisSize} fontWeight={s.isLevelEnd || s.isGraduation || s.isActedOn ? 800 : 600} textAnchor={axisAnchor(i + 1)} fill="#475569">{s.label}</text>
+                </g>
+              ))}
+              {seriesEnds.map((se) => (
+                <EndChip key={se.key} x={xFor(n - 1)} y={se.y} color={se.color} text={se.value.toFixed(2)} last={lastStage?.isGraduation} />
+              ))}
+              <circle cx={xFor(0)} cy={yFor(record.cgpa ?? 0)} r={9} fill={COLORS.ink} opacity={0.1} />
+              <circle cx={xFor(0)} cy={yFor(record.cgpa ?? 0)} r={5.4} fill={COLORS.ink} stroke="#fff" strokeWidth={1.8} />
+              <text x={xFor(0)} y={plotBottom + 16} fontSize={axisSize} fontWeight={900} textAnchor={axisAnchor(0)} fill={COLORS.ink}>Now</text>
+            </svg>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {seriesEnds.map((l) => (
+              <span
+                key={l.label}
+                className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 text-[10.5px] font-bold text-slate-600 ring-1 ring-slate-200/70"
+              >
+                <Legend color={l.color} label="" dashed={l.dashed} />
+                {l.label}
+                <b className="tabular-nums" style={{ color: l.color }}>
+                  {l.value.toFixed(2)}
+                </b>
+              </span>
             ))}
-            <circle cx={xFor(0)} cy={yFor(record.cgpa ?? 0)} r={5} fill="#0f172a" stroke="#fff" strokeWidth={1.5} />
-            <text x={xFor(0)} y={H - PAD_B + 16} fontSize={axisSize} fontWeight={800} textAnchor={axisAnchor(0)} fill="#0f172a">Now</text>
-          </svg>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold text-slate-600">
-            <Legend color={COLORS.best} label={`Best case · all ${d.maxPoints.toFixed(2)}`} />
-            <Legend color={COLORS.target} label="Target case · steady required average" dashed />
-            <Legend color={COLORS.user} label={`Your scenario · ${userGpa.toFixed(2)}`} />
           </div>
         </Card>
       )}
@@ -391,6 +484,22 @@ export function Milestones() {
 
       <Note>All three scenarios are computed locally and temporarily. Nothing is saved or sent, and no individual course grades or real-world pass rates are inferred.</Note>
     </div>
+  );
+}
+
+/** The value a series finishes at, printed on the plot. A chip with a white
+ * stroke because it lands on top of gridlines and the graduation label. */
+function EndChip({ x, y, color, text, last }: { x: number; y: number; color: string; text: string; last?: boolean }) {
+  const w = text.length * 6.6 + 10;
+  const anchorX = last ? x - w : x + 8;
+  return (
+    <g>
+      <rect x={anchorX} y={y - 8} width={w} height={16} rx={8} fill={color} opacity={0.14} />
+      <rect x={anchorX} y={y - 8} width={w} height={16} rx={8} fill="none" stroke={color} strokeOpacity={0.5} strokeWidth={1} />
+      <text x={anchorX + w / 2} y={y + 3.8} fontSize={10} fontWeight={900} textAnchor="middle" fill={color}>
+        {text}
+      </text>
+    </g>
   );
 }
 

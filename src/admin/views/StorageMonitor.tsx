@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAdmin } from '../adminStore';
+import { PasswordField } from '../components/PasswordField';
 import type { AdminCatalog } from '../adminStorage';
 import {
   getStorageReport,
@@ -275,17 +276,15 @@ function CredsForm({ hasCreds, onSaved }: { hasCreds: boolean; onSaved: () => vo
       )}
       {open && (
         <div className="mt-2 space-y-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-          <label className="block text-[10px] font-black uppercase tracking-wide text-slate-400">
-            Cloudflare API token
-            <input
-              type="password"
-              className="input mt-1 w-full text-xs"
-              placeholder="•••• (a “Read all resources” token — read-only)"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              autoComplete="off"
-            />
-          </label>
+          <PasswordField
+            label="Cloudflare API token"
+            labelClass="block text-[10px] font-black uppercase tracking-wide text-slate-400"
+            inputClass="text-xs"
+            placeholder="•••• (a “Read all resources” token — read-only)"
+            value={token}
+            onChange={setToken}
+            autoComplete="off"
+          />
           <label className="block text-[10px] font-black uppercase tracking-wide text-slate-400">
             Account ID
             <input

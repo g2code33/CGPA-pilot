@@ -100,10 +100,15 @@ export function AdminApp() {
   if (!authed) return <Login />;
 
   return (
-    <div className="admin-shell mx-auto flex min-h-full max-w-5xl flex-col sm:flex-row">
+    // Full width on a big screen: the console is a working desk — the curriculum
+    // editor's rails, the import tables and the AI pool all read better side by
+    // side than in a 1024px column with two empty margins beside them. Phones and
+    // tablets keep the tight column; desktops get the room, and the sidebar gets
+    // enough width to say "Universities" without clipping it.
+    <div className="admin-shell mx-auto flex min-h-full w-full max-w-5xl flex-col sm:flex-row xl:max-w-[1560px] 2xl:max-w-none">
       {/* Sticky full-height sidebar: brand header + save actions stay in
           place while the main content scrolls (never scroll away). */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white p-4 sm:flex">
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white/95 p-4 backdrop-blur sm:flex xl:w-72 xl:p-5">
         <Brand appearance={catalog.appearance} />
         <nav className="mt-6 flex flex-col gap-1">
           {NAV.map((n) => (
@@ -140,7 +145,7 @@ export function AdminApp() {
         {/* The phone bar is TWO rows tall (Save & Publish strip + section strip)
             plus the home-area inset — 6rem of padding used to bury the last card
             of every admin screen behind it. */}
-        <main className="flex-1 px-4 pb-[calc(8.5rem_+_var(--safe-bottom))] pt-4 sm:pb-10">
+        <main className="flex-1 px-4 pb-[calc(8.5rem_+_var(--safe-bottom))] pt-4 sm:px-6 sm:pb-10 xl:px-8">
           {view.name === 'overview' && <Overview onNavigate={(v) => setView({ name: v.name })} />}
           {view.name === 'universities' && <Universities />}
           {view.name === 'curricula' && (

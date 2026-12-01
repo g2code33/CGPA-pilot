@@ -11,6 +11,7 @@ import { getRuntimeCatalog } from '../config/runtime';
 import { permissionOn } from '../permissions';
 import { smoothPath, smoothAreaPath, type Pt } from '../util/curve';
 import { fmt2, clamp } from '../util/format';
+import { niceChartDomain, scaleToPlot } from '../services/chartScale';
 import type { MouseEvent as RMouseEvent } from 'react';
 
 const TONE_COLOR: Record<string, string> = {
@@ -180,8 +181,11 @@ export function FlightPathView() {
   const n = milestones.length;
   const xFor = (i: number) =>
     PAD_L + (n <= 1 ? 0 : (i / (n - 1)) * (W - PAD_L - PAD_R));
-  const yFor = (cgpa: number) =>
-    PAD_T + (1 - clamp(cgpa, 0, maxPoints) / maxPoints) * (H - PAD_T - PAD_B);
+  // `dom` (below, after classLines) is what the y-scale fits. Scaling to
+  // 0..maxPoints instead drew every projection into the top slice of the frame
+  // — a student at 3.10 with a 3.75 ceiling got 17% of the plot and a big empty
+  // rectangle under it, which is the complaint from the phone screenshot.
+  const yFor = (cgpa: number) => scaleToPlot(dom, cgpa, PAD_T, H - PAD_B);
 
   // Smoothed geometry (Catmull-Rom → Bézier) for the flight-path curves.
   const projPts: Pt[] = milestones.map((m, i) => ({ x: xFor(i), y: yFor(m.projectedCgpa) }));
@@ -214,7 +218,30 @@ export function FlightPathView() {
     }
     return out;
   })();
-  const gridTicks = Array.from({ length: Math.round(maxPoints) + 1 }, (_, g) => g);
+  const classLines = classification.bands
+    .filter((b) => b.minCgpa > 0)
+    .map((b) => ({
+      label: b.label.replace(/\s*\(.*\)/, '').split(' ')[0],
+      min: b.minCgpa,
+      tone: TONE_COLOR[b.tone] ?? '#94a3b8',
+    }));
+
+  // The axis spans what this journey actually draws: projections, the required
+  // line, the target, the class thresholds and the confirmed CGPA. Including the
+  // reference lines here is what keeps them from being cropped once the domain
+  // tightens — a clipped classification band is worse than an airy axis.
+  const dom = niceChartDomain(
+    [
+      record.cgpa,
+      target,
+      ...milestones.flatMap((m) => [m.projectedCgpa, m.requiredCgpa]),
+      ...classLines.map((c) => c.min),
+      maxPoints,
+    ],
+    { floor: 0, ceiling: maxPoints, padRatio: 0.16 }
+  );
+
+  const gridTicks = dom.ticks;
 
   // Nearest-milestone hover for inspecting values.
   function onHoverMove(e: RMouseEvent<SVGSVGElement>) {
@@ -232,14 +259,6 @@ export function FlightPathView() {
     }
     setHover(best);
   }
-
-  const classLines = classification.bands
-    .filter((b) => b.minCgpa > 0)
-    .map((b) => ({
-      label: b.label.replace(/\s*\(.*\)/, '').split(' ')[0],
-      min: b.minCgpa,
-      tone: TONE_COLOR[b.tone] ?? '#94a3b8',
-    }));
 
   const noData = record.cgpa === null;
 
@@ -404,6 +423,7 @@ export function FlightPathView() {
         </div>
 
         <p className="mb-2 text-[11px] text-slate-600">
+          CGPA {dom.lo.toFixed(dom.decimals)}–{dom.hi.toFixed(dom.decimals)} · one point = one level end ·{' '}
           Current CGPA <strong>{fmt2(record.cgpa)}</strong> · Target <strong>{fmt2(target)}</strong> (solid green line).
           The projected trajectory (solid) and required line (dashed amber) assume the configured curriculum
           credit loads and a steady future GPA; they are scenarios, not guaranteed outcomes.
@@ -427,6 +447,9 @@ export function FlightPathView() {
                 <stop offset="0%" stopColor="#312e81" />
                 <stop offset="100%" stopColor="#6366f1" />
               </linearGradient>
+              <filter id="fp-glow" x="-40%" y="-40%" width="180%" height="180%">
+                <feDropShadow dx="0" dy="1.5" stdDeviation="2.4" floodColor="#4f46e5" floodOpacity="0.32" />
+              </filter>
               <clipPath id="fp-plot">
                 <rect
                   x={PAD_L}
@@ -477,8 +500,20 @@ export function FlightPathView() {
                   strokeDasharray="4 5"
                   opacity={0.35}
                 />
-                <text x={6} y={yFor(c.min) + 3.5} fontSize={10} fill={c.tone} fontWeight={700}>
-                  {c.label} {c.min.toFixed(1)}
+                {/* Inside the frame, with a white halo: a tight domain puts these
+                    lines wherever the data lives, and at x=6 they used to land on
+                    top of the tick numbers. */}
+                <text
+                  x={PAD_L + 8}
+                  y={yFor(c.min) - 4}
+                  fontSize={9.5}
+                  fill={c.tone}
+                  fontWeight={800}
+                  stroke="#fff"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                >
+                  {c.label} {c.min.toFixed(2)}
                 </text>
               </g>
             ))}
@@ -492,7 +527,17 @@ export function FlightPathView() {
               stroke={COLORS.target}
               strokeWidth={2}
             />
-            <text x={W - PAD_R} y={yFor(target) - 6} fontSize={11} fill={COLORS.target} fontWeight={800} textAnchor="end">
+            <text
+              x={W - PAD_R - 6}
+              y={yFor(target) - 7}
+              fontSize={11}
+              fill={COLORS.target}
+              fontWeight={900}
+              textAnchor="end"
+              stroke="#fff"
+              strokeWidth={3.5}
+              paintOrder="stroke"
+            >
               Target {target.toFixed(2)}
             </text>
 
@@ -500,8 +545,8 @@ export function FlightPathView() {
             <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={H - PAD_B} stroke={COLORS.axis} />
             <line x1={PAD_L} y1={H - PAD_B} x2={W - PAD_R} y2={H - PAD_B} stroke={COLORS.axis} />
             {gridTicks.map((g) => (
-              <text key={g} x={PAD_L - 8} y={yFor(g) + 4} fontSize={10} textAnchor="end" fill="#94a3b8">
-                {g.toFixed(1)}
+              <text key={g} x={PAD_L - 8} y={yFor(g) + 4} fontSize={10} textAnchor="end" fill="#94a3b8" fontWeight={700}>
+                {g.toFixed(dom.decimals)}
               </text>
             ))}
 
@@ -523,14 +568,18 @@ export function FlightPathView() {
                   />
                 ) : null
               )}
-              {/* Projected path (smooth gradient indigo) */}
+              {/* Projected path (smooth gradient indigo). The glow is not
+                  decoration: this is the one line a student has to pick out of
+                  four, and it crosses the required line, the target line and the
+                  class bands — with a tight y-axis it now reads as the foreground. */}
               <path
                 d={projectedSmooth}
                 fill="none"
                 stroke="url(#fp-line)"
-                strokeWidth={3}
+                strokeWidth={3.4}
                 strokeLinejoin="round"
                 strokeLinecap="round"
+                filter="url(#fp-glow)"
               />
             </g>
 

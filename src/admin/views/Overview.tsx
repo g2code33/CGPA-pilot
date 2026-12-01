@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useAdmin } from '../adminStore';
+import { PasswordField } from '../components/PasswordField';
 import { buildDistribution, isDistributionPayload } from '../adminConfigService';
 import {
   exportAdminBackup,
@@ -209,27 +210,14 @@ export function Overview({
         <Stat label="Curricula" value={catalog.curricula.length} />
       </div>
 
-      {/* Student permissions — now its own section; this card links there */}
-      <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-slate-800">🔐 Student permissions</h2>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              {STUDENT_PERMISSIONS.filter((p) => p.read(catalog.settings)).length} of{' '}
-              {STUDENT_PERMISSIONS.length} enabled
-            </p>
-          </div>
-          <button
-            onClick={() => onNavigate({ name: 'permissions' })}
-            className="rounded-xl bg-brand-600 px-3 py-2 text-xs font-black text-white hover:bg-brand-700"
-          >
-            Open permissions →
-          </button>
-        </div>
-      </div>
+      {/* On a wide screen the console is a desk, not a queue: the publish
+          workflow spans the page and the cards beside it pair up in two
+          columns, so the state of the catalogue and the tools for it are read
+          together instead of scrolled past one at a time. */}
+      <div className="grid items-start gap-4 xl:grid-cols-2">
 
       {/* ── Publish / backend (the permanent store) ─────────────────────── */}
-      <div className="rounded-2xl bg-gradient-to-r from-brand-700 to-indigo-800 p-4 text-white shadow-sm ring-1 ring-brand-300/30 sm:p-5">
+      <div className="rounded-2xl bg-gradient-to-r from-brand-700 to-indigo-800 p-4 text-white shadow-sm ring-1 ring-brand-300/30 sm:p-5 xl:col-span-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-black">💾 Save &amp; Publish — permanent for every user</h2>
           <button
@@ -380,6 +368,26 @@ export function Overview({
         </details>
       </div>
 
+
+      {/* Student permissions — now its own section; this card links there */}
+      <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800">🔐 Student permissions</h2>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              {STUDENT_PERMISSIONS.filter((p) => p.read(catalog.settings)).length} of{' '}
+              {STUDENT_PERMISSIONS.length} enabled
+            </p>
+          </div>
+          <button
+            onClick={() => onNavigate({ name: 'permissions' })}
+            className="rounded-xl bg-brand-600 px-3 py-2 text-xs font-black text-white hover:bg-brand-700"
+          >
+            Open permissions →
+          </button>
+        </div>
+      </div>
+
       {/* Local device utilities (backup files — NOT the publishing workflow) */}
       <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
         <h2 className="text-sm font-bold text-slate-800">Autosave &amp; local backups</h2>
@@ -454,24 +462,32 @@ export function Overview({
       <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
         <h2 className="text-sm font-bold text-slate-800">Change admin passcode</h2>
         <form onSubmit={savePass} className="mt-3 flex flex-wrap items-end gap-2">
-          <input
-            type="password"
-            className="input max-w-xs"
-            placeholder="Current passcode"
-            value={curPass}
-            onChange={(e) => setCurPass(e.target.value)}
-          />
-          <input
-            type="password"
-            className="input max-w-xs"
-            placeholder={`New passcode (min ${MIN_PASSCODE_LENGTH} characters)`}
-            value={newPass}
-            onChange={(e) => setNewPass(e.target.value)}
-          />
+          {/* Same eye the sign-in screen has: a passcode is typed blind here and
+              the only feedback is a server-side "wrong passcode". */}
+          <div className="w-full max-w-xs">
+            <PasswordField
+              label="Current passcode"
+              value={curPass}
+              autoComplete="current-password"
+              placeholder="••••••••"
+              onChange={setCurPass}
+            />
+          </div>
+          <div className="w-full max-w-xs">
+            <PasswordField
+              label={`New passcode (min ${MIN_PASSCODE_LENGTH} characters)`}
+              value={newPass}
+              autoComplete="new-password"
+              placeholder="Type it where you can see it"
+              onChange={setNewPass}
+            />
+          </div>
           <button type="submit" className="btn-primary" disabled={passBusy}>
             {passBusy ? 'Updating…' : 'Update'}
           </button>
         </form>
+      </div>
+
       </div>
 
       <button
@@ -486,9 +502,9 @@ export function Overview({
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-2xl bg-white p-3 text-center shadow-sm ring-1 ring-slate-200">
-      <p className="text-2xl font-black text-slate-900">{value}</p>
-      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
+    <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200 transition hover:ring-brand-300">
+      <p className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">{label}</p>
+      <p className="mt-1 text-2xl font-black tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }

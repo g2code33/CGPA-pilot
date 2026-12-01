@@ -131,6 +131,129 @@ function markKeyFailed(providerId: string, keyId: string): void {
   keyFailAt.set(failId(providerId, keyId), Date.now());
 }
 
+/** True when every key of this provider is still inside its failure cooldown. */
+function allKeysCooling(provider: AiProvider, now = Date.now()): boolean {
+  if (!provider.keys.length) return false;
+  return provider.keys.every((k) => now - (keyFailAt.get(failId(provider.id, k.id)) ?? 0) <= KEY_COOLDOWN_MS);
+}
+
+export type ProviderPool = {
+  /** Providers this request may call, in the order it should try them. */
+  pool: AiProvider[];
+  /** What the student picked or the admin set as default, usable or not. */
+  preferred?: AiProvider;
+  /** Enabled providers with no keys — named in the "add a key" message. */
+  keyless: AiProvider[];
+};
+
+/**
+ * WHICH providers a request may use, and in what order.
+ *
+ * Both chat entry points used to resolve ONE provider — the student's pick,
+ * else the admin default, else the first enabled — and stop there. An empty key
+ * box on that single provider answered "No API keys are configured for NVIDIA
+ * NIM (free) yet" while other enabled providers sat with working keys, so the
+ * assistant died because one field was blank. The pool is the fix:
+ *
+ *   • every enabled provider with a base URL and at least one key is a candidate;
+ *   • the preferred one leads (admin intent, model quality), the rest follow in
+ *     configured order;
+ *   • a provider whose keys are ALL cooling steps aside for one that is fresh,
+ *     so a rate-limited free tier stops absorbing traffic;
+ *   • `mode: 'direct'` stays honoured first (see `preferred`) — calling from the
+ *     browser is the admin's instruction, not a failure.
+ */
+export function resolveProviderPool(
+  s: AiSettings,
+  providerId?: string | null,
+  now = Date.now()
+): ProviderPool {
+  const enabled = s.providers.filter((p) => p.enabled && p.baseUrl);
+  const preferred =
+    (providerId ? enabled.find((p) => p.id === providerId) : undefined) ??
+    (s.defaultProviderId ? enabled.find((p) => p.id === s.defaultProviderId) : undefined) ??
+    enabled[0];
+  const keyless = enabled.filter((p) => !p.keys.length);
+  if (preferred?.mode === 'direct') {
+    return { pool: [preferred], preferred, keyless };
+  }
+  const usable = enabled.filter((p) => p.keys.length > 0 && p.mode !== 'direct');
+  const fresh = usable.filter((p) => !allKeysCooling(p, now));
+  const resting = usable.filter((p) => allKeysCooling(p, now));
+  // A preferred provider that CAN be called goes first; one that cannot (no
+  // keys) is skipped rather than turned into the whole request's error.
+  const lead = preferred && usable.includes(preferred) && fresh.includes(preferred) ? [preferred] : [];
+  const alsoFresh = fresh.filter((p) => p !== preferred);
+  const pool = [...lead, ...alsoFresh, ...resting];
+  return { pool, preferred, keyless };
+}
+
+/**
+ * Walk the pool: keys inside a provider in rotation order, providers in pool
+ * order, a bounded number of calls so a hard-down account cannot hang the chat.
+ *
+ * The cursor advances on SUCCESS as well as failure. That is what keeps the
+ * pressure off one key: with `advanceKey` only on failure, a healthy pool of
+ * four keys served every student from the first one forever — the free-tier
+ * quota of a single key was the whole school's quota.
+ */
+type PoolAttempt<T> = { ok: boolean; value?: T; error: string; status?: number; retryable: boolean; endpoint: string };
+
+const POOL_ATTEMPT_BUDGET = 8;
+
+async function withKeyPool<T>(
+  pool: AiProvider[],
+  now: number,
+  call: (provider: AiProvider, key: AiKey) => Promise<PoolAttempt<T>>
+): Promise<
+  | { ok: true; provider: AiProvider; key: AiKey; value: T }
+  | { ok: false; error: string; status: number; keyLabel: string; endpoint: string; providerLabel: string; tried: string[]; attempts: number }
+> {
+  let last = { error: 'The AI provider did not respond.', status: 0, keyLabel: '', endpoint: '', providerLabel: '' };
+  const tried: string[] = [];
+  let attempts = 0;
+  for (const provider of pool) {
+    tried.push(provider.label);
+    for (let i = 0; i < provider.keys.length && attempts < POOL_ATTEMPT_BUDGET; i++) {
+      const key = pickKey(provider, now);
+      if (!key) break;
+      attempts++;
+      last = { ...last, providerLabel: provider.label };
+      const res = await call(provider, key);
+      if (res.ok && res.value !== undefined) {
+        advanceKey(provider); // round-robin: the next request starts on the next key
+        return { ok: true, provider, key, value: res.value };
+      }
+      last = {
+        error: res.error,
+        status: res.status ?? 0,
+        keyLabel: key.label || key.id,
+        endpoint: res.endpoint,
+        providerLabel: provider.label,
+      };
+      if (res.retryable) {
+        markKeyFailed(provider.id, key.id);
+        advanceKey(provider);
+        continue;
+      }
+      break; // a rejected request will be rejected by every key of THIS provider
+    }
+    if (attempts >= POOL_ATTEMPT_BUDGET) break;
+  }
+  return { ok: false, ...last, tried, attempts };
+}
+
+/** The sentence a student sees when no provider can be called for lack of keys. */
+function noKeysMessage(pool: ProviderPool): string {
+  const keyless = pool.keyless.map((p) => p.label);
+  if (!keyless.length) return 'No AI provider is enabled yet — your administrator is still setting it up.';
+  const names = keyless.length <= 2 ? keyless.join(' and ') : `${keyless.length} enabled providers`;
+  return (
+    `No API keys are configured for ${names} yet. ` +
+    'Your administrator adds them under Admin → AI assistant.'
+  );
+}
+
 // ── Rate limiting (sliding 1-hour window per client IP) ───────────────────
 
 const ipWindow = new Map<string, number[]>();
@@ -355,65 +478,69 @@ export async function runAiChat(input: AiChatInput, ip: string): Promise<AiChatR
   // A provider with no base URL cannot be called at all — treat it as not
    // configured rather than posting a relative URL and surfacing a 404 that
    // reads like a rejected key.
-  const enabledProviders = s.providers.filter((p) => p.enabled && p.baseUrl);
-  if (!enabledProviders.length) {
+  const now = input.now ?? Date.now();
+  const pool = resolveProviderPool(s, input.providerId, now);
+  if (!pool.preferred) {
     return {
       ok: false,
       code: 'no-provider',
       message: 'No AI provider is enabled yet — your administrator is still setting it up.',
     };
   }
-  const requested = input.providerId ? enabledProviders.find((p) => p.id === input.providerId) : undefined;
-  const provider =
-    requested ??
-    (s.defaultProviderId ? enabledProviders.find((p) => p.id === s.defaultProviderId) : undefined) ??
-    enabledProviders[0];
-
-  if (provider.mode === 'direct') {
+  if (pool.preferred.mode === 'direct') {
     return { ok: false, code: 'use-direct', message: 'use-direct' };
   }
-  if (!provider.keys.length) {
-    return { ok: false, code: 'no-keys', message: `No API keys are configured for ${provider.label} yet.` };
+  if (!pool.pool.length) {
+    return {
+      ok: false,
+      code: 'no-keys',
+      message: noKeysMessage(pool),
+      provider: pool.preferred.label,
+      model: pool.preferred.model,
+    };
   }
 
   const system = buildSystemPrompt(s, input.context);
   const f = input.fetchImpl ?? fetch;
-  let lastError = 'The AI provider did not respond.';
-  let lastStatus = 0;
-  let lastKeyLabel = '';
-  let lastEndpoint = aiChatEndpoint(provider.baseUrl, provider.type);
-
-  // Try keys in rotation order; a failing key cools down for 5 minutes and
-  // the next key is used — so one dead key never blocks the pool.
-  for (let attempt = 0; attempt < provider.keys.length; attempt++) {
-    const key = pickKey(provider, input.now ?? Date.now());
-    if (!key) break;
-    lastKeyLabel = key.label || key.id;
+  const run = await withKeyPool<{ text: string; ms: number }>(pool.pool, now, async (provider, key) => {
     const res = await callProvider(f, provider, key, system, messages, s.maxTokens, s.temperature);
     if (res.ok) {
-      return { ok: true, text: res.text, provider: provider.label, model: provider.model, keyLabel: key.label || key.id, ms: res.ms };
+      return {
+        ok: true,
+        value: { text: res.text, ms: res.ms },
+        error: '',
+        retryable: false,
+        endpoint: aiChatEndpoint(provider.baseUrl, provider.type),
+      };
     }
-    lastError = res.error;
-    lastEndpoint = res.endpoint;
-    const m = res.error.match(/^HTTP (\d{3}):/);
-    if (m) lastStatus = Number(m[1]);
-    if (res.retryable) {
-      markKeyFailed(provider.id, key.id);
-      advanceKey(provider);
-      continue;
-    }
-    break;
+    return {
+      ok: false,
+      error: res.error,
+      retryable: res.retryable,
+      endpoint: res.endpoint,
+      status: Number(res.error.match(/^HTTP (\d{3}):/)?.[1] ?? 0),
+    };
+  });
+  if (run.ok) {
+    return {
+      ok: true,
+      text: run.value.text,
+      provider: run.provider.label,
+      model: run.provider.model,
+      keyLabel: run.key.label || run.key.id,
+      ms: run.value.ms,
+    };
   }
 
   return {
     ok: false,
     code: 'provider-error',
-    message: friendlyProviderError(lastError),
-    detail: `${lastError} · tried POST ${lastEndpoint}`.slice(0, 500),
-    provider: provider.label,
-    model: provider.model,
-    keyLabel: lastKeyLabel,
-    httpStatus: lastStatus,
+    message: friendlyProviderError(run.error),
+    detail: `${run.error} · tried ${run.tried.join(', ')} · POST ${run.endpoint}`.slice(0, 500),
+    provider: run.providerLabel || pool.preferred.label,
+    model: pool.preferred.model,
+    keyLabel: run.keyLabel,
+    httpStatus: run.status,
   };
 }
 
@@ -724,66 +851,50 @@ export async function streamAiChat(input: AiChatInput, ip: string): Promise<AiSt
       retryAfterSec: rl.retryAfterSec,
     };
   }
-  const enabledProviders = s.providers.filter((p) => p.enabled && p.baseUrl);
-  if (!enabledProviders.length) {
+  const now = input.now ?? Date.now();
+  const pool = resolveProviderPool(s, input.providerId, now);
+  if (!pool.preferred) {
     return { ok: false, code: 'no-provider', message: 'No AI provider is enabled yet — your administrator is still setting it up.' };
   }
-  const requested = input.providerId ? enabledProviders.find((p) => p.id === input.providerId) : undefined;
-  const provider =
-    requested ??
-    (s.defaultProviderId ? enabledProviders.find((p) => p.id === s.defaultProviderId) : undefined) ??
-    enabledProviders[0];
-  if (provider.mode === 'direct') {
+  if (pool.preferred.mode === 'direct') {
     return { ok: false, code: 'use-direct', message: 'use-direct' };
   }
-  if (!provider.keys.length) {
+  if (!pool.pool.length) {
     return {
       ok: false,
       code: 'no-keys',
-      message: `No API keys are configured for ${provider.label} yet.`,
-      provider: provider.label,
-      model: provider.model,
+      message: noKeysMessage(pool),
+      provider: pool.preferred.label,
+      model: pool.preferred.model,
     };
   }
   const system = buildSystemPrompt(s, input.context);
   const f = input.fetchImpl ?? fetch;
-  let lastError = 'The AI provider did not respond.';
-  let lastStatus = 0;
-  let lastKeyLabel = '';
-  let lastEndpoint = aiChatEndpoint(provider.baseUrl, provider.type);
-  for (let attempt = 0; attempt < provider.keys.length; attempt++) {
-    const key = pickKey(provider, input.now ?? Date.now());
-    if (!key) break;
-    lastKeyLabel = key.label || key.id;
+  const run = await withKeyPool<{ body: ReadableStream<Uint8Array> }>(pool.pool, now, async (provider, key) => {
     const up = await callProviderStream(f, provider, key, system, messages, s.maxTokens, s.temperature);
     if (up.ok) {
-      return {
-        ok: true,
-        response: wrapStream(up.body, provider, provider.label, provider.model),
-        provider: provider.label,
-        model: provider.model,
-        keyLabel: lastKeyLabel,
-      };
+      return { ok: true, value: { body: up.body }, error: '', retryable: false, endpoint: aiChatEndpoint(provider.baseUrl, provider.type) };
     }
-    lastError = up.error;
-    lastStatus = up.status;
-    lastEndpoint = up.endpoint;
-    if (up.retryable) {
-      markKeyFailed(provider.id, key.id);
-      advanceKey(provider);
-      continue;
-    }
-    break;
+    return { ok: false, error: up.error, status: up.status, retryable: up.retryable, endpoint: up.endpoint };
+  });
+  if (run.ok) {
+    return {
+      ok: true,
+      response: wrapStream(run.value.body, run.provider, run.provider.label, run.provider.model),
+      provider: run.provider.label,
+      model: run.provider.model,
+      keyLabel: run.key.label || run.key.id,
+    };
   }
   return {
     ok: false,
     code: 'provider-error',
-    message: friendlyProviderError(lastError),
-    detail: `${lastError} · tried POST ${lastEndpoint}`.slice(0, 500),
-    provider: provider.label,
-    model: provider.model,
-    keyLabel: lastKeyLabel,
-    httpStatus: lastStatus,
+    message: friendlyProviderError(run.error),
+    detail: `${run.error} · tried ${run.tried.join(', ')} · POST ${run.endpoint}`.slice(0, 500),
+    provider: run.providerLabel || pool.preferred.label,
+    model: pool.preferred.model,
+    keyLabel: run.keyLabel,
+    httpStatus: run.status,
   };
 }
 

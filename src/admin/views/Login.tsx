@@ -4,6 +4,7 @@ import { appLogoImage } from '../../config/branding';
 import { Wordmark } from '../../components/Wordmark';
 import { getAuthState, MAX_PASSCODE_LENGTH, MIN_PASSCODE_LENGTH } from '../adminApi';
 import { readAdminAuth } from '../adminStorage';
+import { PasswordField } from '../components/PasswordField';
 
 type Mode = 'checking' | 'login' | 'setup' | 'offline-blocked' | 'api-unreachable' | 'not-configured';
 
@@ -172,22 +173,18 @@ export function Login() {
                 device’s saved credential (no internet needed).
               </p>
             )}
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
-                Admin passcode
-              </span>
-              <input
-                type="password"
-                autoFocus
-                className="input text-center text-lg tracking-widest"
-                value={pass}
-                onChange={(e) => {
-                  setPass(e.target.value);
-                  setError(null);
-                }}
-                placeholder="••••••••"
-              />
-            </label>
+            <PasswordField
+              label="Admin passcode"
+              value={pass}
+              autoFocus
+              autoComplete="current-password"
+              inputClass="text-center text-lg"
+              placeholder="••••••••"
+              onChange={(v) => {
+                setPass(v);
+                setError(null);
+              }}
+            />
             {error && (
               <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold leading-relaxed text-red-600 ring-1 ring-red-200">
                 {error}
@@ -206,52 +203,38 @@ export function Login() {
               will sign in with this same passcode. The backend stores only a
               salted digest, never the passcode itself.
             </p>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
-                Operator API token
-              </span>
-              <input
-                type="password"
-                autoFocus
-                className="input"
-                value={token}
-                onChange={(e) => {
-                  setToken(e.target.value);
-                  setError(null);
-                }}
-                placeholder="The ADMIN_TOKEN secret of the Worker"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
-                New admin passcode
-              </span>
-              <input
-                type="password"
-                className="input"
-                value={setupPass}
-                onChange={(e) => {
-                  setSetupPass(e.target.value);
-                  setError(null);
-                }}
-                placeholder={`Min ${MIN_PASSCODE_LENGTH} characters`}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
-                Confirm passcode
-              </span>
-              <input
-                type="password"
-                className="input"
-                value={setupConfirm}
-                onChange={(e) => {
-                  setSetupConfirm(e.target.value);
-                  setError(null);
-                }}
-                placeholder="Repeat the passcode"
-              />
-            </label>
+            <PasswordField
+              label="Operator API token"
+              value={token}
+              autoFocus
+              autoComplete="off"
+              placeholder="The ADMIN_TOKEN secret of the Worker"
+              onChange={(v) => {
+                setToken(v);
+                setError(null);
+              }}
+            />
+            <PasswordField
+              label="New admin passcode"
+              value={setupPass}
+              autoComplete="new-password"
+              placeholder={`Min ${MIN_PASSCODE_LENGTH} characters`}
+              onChange={(v) => {
+                setSetupPass(v);
+                setError(null);
+              }}
+            />
+            <PasswordField
+              label="Confirm passcode"
+              value={setupConfirm}
+              autoComplete="new-password"
+              placeholder="Repeat the passcode"
+              revealHint={setupPass.length > 0 && setupPass === setupConfirm}
+              onChange={(v) => {
+                setSetupConfirm(v);
+                setError(null);
+              }}
+            />
             {error && (
               <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold leading-relaxed text-red-600 ring-1 ring-red-200">
                 {error}
