@@ -36,6 +36,7 @@ import {
   type PublishResult,
   type PullResult,
 } from './adminApi';
+import { applyBrandIdentity } from '../config/branding';
 
 type Syncing = 'idle' | 'checking' | 'publishing' | 'pulling';
 
@@ -193,6 +194,19 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (authed) void checkBackend();
   }, [authed, checkBackend]);
+
+  // The console's OWN identity surfaces — browser tab, apple-touch-icon and,
+  // in the packaged desktop app, the window/taskbar icon — follow the branding
+  // as it is edited. admin.html shipped `icon-512.png` and was the ONE entry
+  // point that never applied `appearance`, so the tab next to the logo you had
+  // just uploaded stayed the bundled mark for the whole session: that is the
+  // "preview still shows the old logo" report, and it was true. Keyed on the
+  // three fields identity is built from, not on the appearance object, so a
+  // size slider or a colour tweak does not re-issue the desktop IPC per
+  // keystroke; `applyBrandIdentity` is idempotent and never throws.
+  useEffect(() => {
+    applyBrandIdentity(catalog.appearance);
+  }, [catalog.appearance?.logo, catalog.appearance?.appName, catalog.appearance?.appIcon?.image]);
 
   const value = useMemo<AdminStore>(
     () => ({

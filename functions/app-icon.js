@@ -33,6 +33,15 @@ export const onRequest = async (ctx) => {
       // metadata arrives as octet-stream, so that stays valid.
       if (/^image\//i.test(type) || /^application\/octet-stream$/i.test(type)) {
         if (/^image\//i.test(type)) headers.set('content-type', type);
+        // Pass the Worker's diagnosis through: these say WHICH published field
+        // the bytes came from, or why the bundled icon is being served instead.
+        // Without them the answer stops at the Worker origin and `curl -I`
+        // against the pages.dev host — the one an operator can actually run —
+        // shows nothing.
+        for (const h of ['x-cgpa-icon-source', 'x-cgpa-icon-note']) {
+          const v = res.headers.get(h);
+          if (v) headers.set(h, v);
+        }
         return new Response(res.body, { status: 200, headers });
       }
     }

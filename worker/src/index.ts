@@ -1278,6 +1278,23 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     } else {
       checks.push({ id: 'ai', label: 'AI assistant', ok: false, detail: 'AI settings could not be read.' });
     }
+
+    // PWA / OS identity: exactly what /app-icon and the manifest serve, and
+    // why — the one thing an admin cannot see from the branding form.
+    try {
+      const icon = await resolvePublishedIcon(env);
+      checks.push({
+        id: 'pwa-icon',
+        label: 'PWA / launcher icon',
+        ok: !!icon.info,
+        detail: icon.info
+          ? `${icon.source} · ${icon.info.bytes.length} bytes of ${icon.info.mime} — installed PWAs and the browser tab follow it.`
+          : `${icon.source} — the BUNDLED icon is being served instead. ${icon.problem ?? ''}`.trim(),
+      });
+    } catch {
+      checks.push({ id: 'pwa-icon', label: 'PWA / launcher icon', ok: false, detail: 'Could not resolve the published identity icon.' });
+    }
+
     return json({ format: 'cgpa-pilot-admin-diagnostics', at: new Date().toISOString(), deep, checks });
   }
 
@@ -1446,15 +1463,93 @@ async function iconVersion(bytes: Uint8Array): Promise<string> {
   }
 }
 
-async function handlePwaIdentity(url: URL, req: Request, env: Env): Promise<Response> {
+/**
+ * The admin's identity icon, read from the PUBLISHED catalog (never the
+ * admin draft: this is what students and any installed PWA must agree on),
+ * WITH THE REASON it could not be used.
+ *
+ * Before this, every failure path fell through to the bundled icon in silence —
+ * so "the PWA still shows the OLD logo" was undiagnosable from the console:
+ * an `asset:` reference with no R2 binding, a deleted object, a value that is
+ * neither data: nor asset:, or simply no appearance in the published document.
+ * Each one now names itself, in the response header and in admin diagnostics.
+ */
+/** The published appearance block, with the identity icon resolved from it. */
+async function resolvePublishedIcon(env: Env): Promise<{
+  info: { mime: string; bytes: Uint8Array } | null;
+  /** Which source the served bytes (or the fallback) came from. */
+  source: string;
+  /** Why the admin's own image could not be used, when it could not. */
+  problem?: string;
+  /** The same appearance the icon came from — the manifest also reads name/tagline. */
+  appearance: Awaited<ReturnType<typeof publishedAppearance>>;
+}> {
   const appearance = await publishedAppearance(env);
+  const rawLogo = appearance?.logo;
+  const rawIcon = appearance?.appIcon?.image;
+  const fromLogo = await readImageValue(rawLogo, env.R2_ASSETS);
+  const info = fromLogo ?? (await readImageValue(rawIcon, env.R2_ASSETS));
+  if (info) {
+    return {
+      info,
+      appearance,
+      source: rawLogo && fromLogo ? 'published:appearance.logo' : 'published:appearance.appIcon.image',
+    };
+  }
+  if (!appearance) {
+    return { info: null, appearance, source: 'bundled:no-appearance-published', problem: 'The published configuration has no appearance block - no app logo has been published yet.' };
+  }
+  const refs = [rawLogo, rawIcon].filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (!refs.length) {
+    return {
+      info: null,
+      appearance,
+      source: 'bundled:nothing-set',
+      problem: 'Neither an App logo nor an App icon image is set, so the bundled icon is the correct answer.',
+    };
+  }
+  const assetRef = refs.find((v) => v.startsWith('asset:'));
+  if (assetRef && !env.R2_ASSETS) {
+    return {
+      info: null,
+      appearance,
+      source: 'bundled:r2-unbound',
+      problem: `The published logo points at R2 (${assetRef.slice(0, 48)}) but this Worker deployment has NO R2_ASSETS binding, so the bytes cannot be read. Bind the bucket in wrangler.toml / the worker settings, or re-upload the logo.`,
+    };
+  }
+  if (!refs.some((v) => v.startsWith('data:') || v.startsWith('asset:'))) {
+    return {
+      info: null,
+      appearance,
+      source: 'bundled:bad-value',
+      problem: `The published logo value is neither a data URL nor an asset reference (${refs[0].slice(0, 48)}…), so it cannot be embedded. Re-upload it in Icons & branding.`,
+    };
+  }
+  return {
+    info: null,
+    appearance,
+    source: 'bundled:unreadable',
+    problem: 'The published logo could not be read - the R2 object is missing or empty. Re-upload it in Icons & branding.',
+  };
+}
+
+async function handlePwaIdentity(url: URL, req: Request, env: Env): Promise<Response> {
   // Since v1.0.20 the logo is an `asset:<key>` reference into R2 (older
-  // publishes carry the inline data URL). Both resolve here; a value that
-  // resolves to nothing (no logo set, object missing, R2 unbound) falls back to
-  // the bundled icon below — never a 404 in front of the manifest.
-  const logoInfo =
-    (await readImageValue(appearance?.logo, env.R2_ASSETS)) ??
-    (await readImageValue(appearance?.appIcon?.image, env.R2_ASSETS));
+  // publishes carry the inline data URL). Both resolve above; a value that
+  // resolves to nothing falls back to the bundled icon below — never a 404 in
+  // front of the manifest — and says why in x-cgpa-icon-source.
+  const resolved = await resolvePublishedIcon(env);
+  const logoInfo = resolved.info;
+  const appearance = resolved.appearance;
+  // Header values must be ASCII — a note with an em dash or an ellipsis makes
+  // `new Response(…, { headers })` THROW, which would turn the diagnostic
+  // itself into a 500 in front of the manifest (the PWA icon failing BECAUSE
+  // we tried to explain the icon is exactly the wrong trade).
+  const headerSafe = (text: string) => text.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
+  const iconHeaders = {
+    'x-cgpa-icon-source': resolved.source,
+    'x-cgpa-icon-note': headerSafe(resolved.problem ?? 'ok').slice(0, 200),
+  };
 
   if (url.pathname === '/app-icon') {
     if (logoInfo) {
@@ -1462,7 +1557,11 @@ async function handlePwaIdentity(url: URL, req: Request, env: Env): Promise<Resp
       // cached aggressively — the URL changes whenever the logo changes.
       return new Response(logoInfo.bytes, {
         status: 200,
-        headers: { 'content-type': logoInfo.mime, 'cache-control': 'public, max-age=31536000, immutable' },
+        headers: {
+          'content-type': logoInfo.mime,
+          'cache-control': 'public, max-age=31536000, immutable',
+          ...iconHeaders,
+        },
       });
     }
     // No custom logo → the bundled default icon (static asset).
@@ -1470,10 +1569,11 @@ async function handlePwaIdentity(url: URL, req: Request, env: Env): Promise<Resp
       const res = await env.ASSETS.fetch(new Request(new URL('icon-512.png', url.href).href));
       return new Response(res.body, {
         status: res.ok ? 200 : 404,
-        headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=300' },
+        headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=300', ...iconHeaders },
       });
     }
-    return new Response(null, { status: 404 });
+    // No assets binding to fall back on either — still answer with the reason.
+    return new Response(null, { status: 404, headers: iconHeaders });
   }
 
   // manifest.webmanifest — app name follows the admin branding, and the
@@ -1507,7 +1607,11 @@ async function handlePwaIdentity(url: URL, req: Request, env: Env): Promise<Resp
   };
   return new Response(JSON.stringify(manifest), {
     status: 200,
-    headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: {
+      'content-type': 'application/manifest+json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...iconHeaders,
+    },
   });
 }
 

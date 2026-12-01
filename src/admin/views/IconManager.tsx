@@ -4,6 +4,7 @@ import { setAppearance } from '../adminConfigService';
 import type { AppAppearance, AppIcon, TextBrandStyle } from '../../config/types';
 import {
   BRAND_FONTS,
+  brandIdentitySource,
   DEFAULT_APP_NAME,
   DEFAULT_TAGLINE,
   ICON_GROUPS,
@@ -15,6 +16,7 @@ import {
 } from '../../config/branding';
 import { Wordmark, Tagline } from '../../components/Wordmark';
 import { uploadImageForCatalog, r2FallbackNote } from '../assetUpload';
+import { readPublishedSnapshot } from '../adminStorage';
 import { resolveAssetUrl } from '../../config/assets';
 import { appAlert } from '../../components/appDialog';
 import { AssetSizeBadge, CatalogSizeBanner, assetBytes } from '../components/catalogSizeUi';
@@ -128,16 +130,7 @@ export function IconManager() {
           <div className="mt-2 flex flex-wrap items-center gap-4">
             {/* Fixed 128px preview slot: the logo grows in place like in the app. */}
             <span className="relative flex h-32 w-32 shrink-0 items-center justify-center rounded-2xl bg-slate-50 ring-1 ring-slate-200">
-              {appearance?.logo ? (
-                <img
-                  src={resolveAssetUrl(appearance.logo)}
-                  alt="custom app logo"
-                  className="relative max-w-none object-contain"
-                  style={{ width: appearance.logoSize ?? 80, height: appearance.logoSize ?? 80 }}
-                />
-              ) : (
-                <span className="text-3xl">🧭</span>
-              )}
+              <LogoPreview key={appearance?.logo ?? 'none'} src={resolveAssetUrl(appearance?.logo)} size={appearance?.logoSize ?? 80} />
             </span>
             <div className="flex flex-col gap-2">
               <ImageButton
@@ -196,6 +189,9 @@ export function IconManager() {
         {/* App icon mark */}
         <div className="mt-4 border-t border-slate-100 pt-4">
           <p className="text-sm font-extrabold text-slate-800">App icon</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            The mark on the home hub and hero. It is only used by the PWA / tab / launcher icon when no App logo is set.
+          </p>
           <div className="mt-2">
             <SlotEditor
               title="App icon"
@@ -205,6 +201,8 @@ export function IconManager() {
             />
           </div>
         </div>
+
+        <IdentitySurfaces appearance={appearance} commit={commit} flash={flash} />
       </section>
 
       {/* ── Tools + Splash/game grouped slots ────────────────────────── */}
@@ -224,6 +222,83 @@ export function IconManager() {
           }
         />
       ))}
+    </div>
+  );
+}
+
+/**
+ * What the OS-level identity surfaces (installed PWA tile, browser tab, home
+ * screen, desktop launcher) will show — and from which field.
+ *
+ * `App logo` and `App icon` are two independent uploads and the identity
+ * surfaces read the FIRST one that is set, so replacing only the App icon left
+ * the installed PWA and the tab icon on the older App logo with nothing on
+ * screen to say so. That read as "the branding does not propagate". It now
+ * states the source, offers the one-click copy, and flags an unpublished change
+ * (the PWA follows the PUBLISHED catalog, never this form).
+ */
+function IdentitySurfaces({
+  appearance,
+  commit,
+  flash,
+}: {
+  appearance: AppAppearance | undefined;
+  commit: (patch: (a: AppAppearance) => AppAppearance) => void;
+  flash: (m: string) => void;
+}) {
+  const identity = brandIdentitySource(appearance);
+  const logoValue = identity.logo;
+  const iconImage = appearance?.appIcon?.image;
+  const differsFromLogo = !!iconImage && iconImage !== appearance?.logo;
+  const published = readPublishedSnapshot()?.catalog?.appearance;
+  const unpublished = published !== undefined && (published.logo ?? '') !== (appearance?.logo ?? '');
+
+  const sourceLabel =
+    identity.field === 'logo'
+      ? 'the App logo above'
+      : identity.field === 'appIcon'
+        ? 'the App icon image (no App logo is set)'
+        : 'the bundled CGPA Pilot mark (nothing set yet)';
+
+  return (
+    <div className="mt-4 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <p className="text-[10px] font-black uppercase tracking-wide text-slate-400">Identity surfaces</p>
+      <p className="mt-1 text-[11px] font-semibold text-slate-600">
+        Browser tab · installed PWA tile · home screen · desktop launcher →{' '}
+        <span className="font-black text-slate-800">{sourceLabel}</span>
+      </p>
+      {logoValue ? (
+        <div className="mt-2 flex items-center gap-2">
+          <img src={logoValue} alt="what the PWA tab and tile will show" className="h-10 w-10 rounded-lg bg-white object-contain ring-1 ring-slate-200" />
+          <p className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400" title={logoValue}>
+            {logoValue.startsWith('data:') ? `inline image · ${Math.round(logoValue.length / 1024)} KB` : logoValue}
+          </p>
+        </div>
+      ) : null}
+      {differsFromLogo ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => {
+              commit((a) => ({ ...a, logo: a.appIcon?.image }));
+              flash('App icon image copied to the App logo — the PWA, tab and launcher now follow it (publish to ship).');
+            }}
+            className="rounded-lg bg-brand-600 px-2.5 py-1.5 text-[11px] font-black text-white transition hover:bg-brand-700"
+          >
+            ⤴ Use the App icon image as the App logo
+          </button>
+          <span className="text-[11px] font-semibold text-slate-500">
+            The PWA, tab and launcher use the App logo, which is a different image — copy it over to make every surface match.
+          </span>
+        </div>
+      ) : null}
+      {unpublished ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold text-amber-700">
+            This logo is not on the backend yet (last publish from this device used a different one) — students, the PWA
+            tile and the browser tab keep the PUBLISHED logo until “Save &amp; Publish”.
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -283,6 +358,27 @@ function GroupSection({
         })}
       </div>
     </section>
+  );
+}
+
+/**
+ * The 128px App-logo slot. `key`ed by src at the call site through the value
+ * itself, so a re-upload resets the failure flag: if the reference no longer
+ * resolves (the R2 object was pruned, the Worker is unreachable) the slot falls
+ * back to the bundled mark instead of painting a broken-image chip — the
+ * preview must never look WORSE than the app it previews.
+ */
+function LogoPreview({ src, size }: { src: string | undefined; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <span className="text-3xl">🧭</span>;
+  return (
+    <img
+      src={src}
+      alt="custom app logo"
+      onError={() => setFailed(true)}
+      className="relative max-w-none object-contain"
+      style={{ width: size, height: size }}
+    />
   );
 }
 

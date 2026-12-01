@@ -69,6 +69,20 @@ decorative on a header row. Where such a logo is used as a *fallback chain*
 letterhead), an offline device therefore lands on the administrator's app logo,
 which is materialized and always available.
 
+### Which field the identity surfaces use
+
+`App logo` (`appearance.logo`) and `App icon` (`appearance.appIcon.image`) are two
+independent uploads, and **the logo outranks the icon** for the tab, the PWA tile,
+the launcher and the Electron window. So an admin who replaces only the App icon
+while an older App logo is still set sees the new mark on the home hub and nothing
+else — which reads exactly like "branding does not propagate". `brandIdentitySource()`
+(`src/config/branding.ts`) returns the URL *and the field it came from*, and the
+Icons & branding form's **Identity surfaces** strip renders that: which field the
+OS artwork is using, a live preview of it, an amber warning when the App icon
+differs from the App logo (with a one-click *use the App icon image as the App
+logo*), and a warning when the logo on screen has not been published yet — the
+PWA follows the **published** catalog, never the draft in the form.
+
 ## 2. Browser tab / home-screen tile
 
 `applyBrandIdentity()` (called from the boot path in `src/main.tsx` and after every
@@ -102,8 +116,21 @@ place, so preferring the admin's logo is free.
   — is accepted and declared as `image/png`. Both halves are asserted by
   `test/pwaBranding.test.mjs`, which *executes* the function with a stubbed Worker.
 * `public/sw.js` caches the manifest and the icon as *identity* requests
-  (network-first, cache as the offline fallback), and its `CACHE` key is bumped to
-  `v9` so existing installs re-cache the new manifest instead of keeping the old one.
+  (network-first, cache as the offline fallback), and its `CACHE` key carries the
+  app version (`cgpa-pilot-v1.0.31`), so a release re-caches the manifest instead of
+  handing installments the previous build's copy. `scripts/sync-mobile-version.mjs`
+  keeps that string in lockstep with `package.json`.
+
+* When the published logo cannot be read, `/app-icon`, `/manifest.webmanifest` and
+  the Pages proxy all answer with the **reason** instead of silently serving the
+  bundled artwork: `x-cgpa-icon-source: published:appearance.logo` ·
+  `bundled:r2-unbound` · `bundled:nothing-set` · `bundled:bad-value` ·
+  `bundled:unreadable`, plus `x-cgpa-icon-note` with a sentence of advice. The same
+  check appears in admin diagnostics (`id: pwa-icon`), because "the PWA still shows
+  the old logo" used to be undiagnosable from the console: four different failures
+  and one precedence rule all looked identical, and all were silent. (Header values
+  are ASCII-sanitized on purpose — a non-ASCII note would make `new Response()`
+  throw and turn the diagnosis into a 500 in front of the manifest.)
 
 Net effect: an installed PWA picks up a new logo by itself — within the Pages TTL
 plus the browser's periodic manifest check. Nothing needs to be reinstalled.
@@ -200,6 +227,7 @@ every surface and checks `npm run check:mobile` on the generated art.
 | Surface | Expect |
 | --- | --- |
 | Browser tab | admin logo after the first load; `/app-icon?v=…` in the manifest |
+| Why is the PWA icon stale? | `curl -sSI https://cgpa-pilot.calcitoninpay.workers.dev/app-icon \| grep -i x-cgpa-icon` (and the same against `https://cgpapilot.pages.dev`) → `x-cgpa-icon-source` names the published field or the fallback; Admin → Overview → Diagnostics → *PWA / launcher icon* says it in words |
 | Installed PWA | `chrome://apps` / shortcut icon changes within a day; force it with DevTools → Application → Manifest → update, or re-add the app |
 | Desktop window/taskbar | `~/.config/cgpa-pilot/brand/icon.png` exists and equals the admin logo; next launch uses it |
 | GNOME/Activities icon | `ls -l ~/.local/share/icons/hicolor/48x48/apps/cgpa-pilot.png` → symlink into that brand dir. A *plain file* there is an older build's copy: correct today, but it will not follow the next change |

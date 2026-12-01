@@ -20,6 +20,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { makeFakeFetch } from './helpers/fixtures.mjs';
 
 const assets = await import('../src/config/assets.ts');
@@ -175,6 +176,67 @@ test('identity surfaces still follow the remote logo while offline', () =>
       `data:image/png;base64,${LOGO_B64}`
     );
   }));
+
+// ── 2b. WHICH field the identity surfaces use (v1.0.31) ───────────────────
+//
+// "The logo in the preview and the PWA must be the new logo" turned out not to
+// be a propagation bug: `appearance.logo` outranks `appearance.appIcon.image`
+// for every identity surface, so replacing only the App icon left the tab, the
+// installed PWA tile and the launcher on the older App logo — while the form
+// showed the new mark in one place and never said the other field outranked it.
+// brandIdentitySource() makes that decision readable so the UI can name it.
+
+test('the identity resolver names the field it used, and logo outranks appIcon', () =>
+  withGlobals({ window: offlineWindow() }, () => {
+    const inline = `data:image/png;base64,${LOGO_B64}`;
+    // Both set → the logo wins, and the caller learns it was the logo.
+    assert.deepEqual(branding.brandIdentitySource({ logo: inline, appIcon: { image: ASSET_LOGO } }), {
+      logo: inline,
+      field: 'logo',
+    });
+    // Only the App icon → identity follows it (this is the case a PWA still
+    // renders correctly, so the console must not claim the logo is missing).
+    const iconOnly = branding.brandIdentitySource({ appIcon: { image: inline } });
+    assert.equal(iconOnly.field, 'appIcon');
+    assert.equal(iconOnly.logo, inline);
+    // Nothing at all → no logo, and the field says 'none' so the UI can point
+    // at the bundled artwork instead of rendering an empty slot.
+    assert.deepEqual(branding.brandIdentitySource({}), { logo: undefined, field: 'none' });
+    assert.deepEqual(branding.brandIdentitySource(undefined), { logo: undefined, field: 'none' });
+    // brandIdentityLogo is the same decision, projected to the URL.
+    assert.equal(
+      branding.brandIdentityLogo({ appIcon: { image: inline } }),
+      branding.brandIdentitySource({ appIcon: { image: inline } }).logo
+    );
+    // Offline, a remote logo is still preferred over nothing for icon slots,
+    // but a remote appIcon is only used when there is no inline value anywhere.
+    const remoteOnly = branding.brandIdentitySource({ appIcon: { image: ASSET_LOGO } });
+    assert.equal(remoteOnly.field, 'appIcon');
+    assert.ok(remoteOnly.logo && remoteOnly.logo.includes('/api/assets/'), String(remoteOnly.logo));
+  }));
+
+// The console is the surface an admin looks at while deciding whether a rebrand
+// worked — and admin.html was the only entry point that never applied
+// appearance, so its tab icon stayed the bundled mark for the whole session
+// ("the logo in the preview is not the new one"). The wiring is asserted at the
+// source level because the fix IS the wiring: without this effect the form's own
+// tab disagrees with the form.
+test('the admin console applies the branding to its own identity surfaces', () => {
+  const store = readFileSync(new URL('../src/admin/adminStore.tsx', import.meta.url), 'utf8');
+  assert.match(store, /import \{ applyBrandIdentity \} from '\.\.\/config\/branding'/);
+  const at = store.indexOf('applyBrandIdentity(catalog.appearance)');
+  assert.ok(at > 0, 'AdminProvider must apply the working catalog appearance');
+  const around = store.slice(Math.max(0, at - 900), at + 400);
+  assert.match(around, /useEffect\(/, 'and it must re-run on change, not only at boot');
+  // Keyed on the identity fields, not the object — otherwise every unrelated
+  // appearance edit re-issues the desktop IPC.
+  assert.match(around, /catalog\.appearance\?\.logo, catalog\.appearance\?\.appName/);
+  // A publish that the server slimmed (data URL → asset:<key>) replaces the
+  // catalog state, so the same effect re-runs — the tab icon follows the
+  // PUBLISHED value without a reload. The store must therefore keep adopting
+  // the shipped catalog rather than only what it sent.
+  assert.match(store, /const shipped = r\.catalog \?\? c;/);
+});
 
 test('applyBrandIdentity is inert outside a browser and never throws', async () => {
   const saved = withGlobalsClear();

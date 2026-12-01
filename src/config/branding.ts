@@ -205,6 +205,33 @@ export function applyBrandFavicon(appearance: AppAppearance | undefined): void {
   }
 }
 
+/** Which appearance field an identity surface is currently drawing from. */
+export type BrandIdentityField = 'logo' | 'appIcon' | 'none';
+
+/**
+ * Resolve the identity logo AND name the field it came from.
+ *
+ * `appearance.logo` ("App logo") and `appearance.appIcon.image` ("App icon")
+ * are independent uploads, and identity surfaces prefer `logo`. So an admin who
+ * replaces the App icon while an older App logo is still set sees the new mark
+ * on the home-hub tile and… nothing else: the browser tab, the installed PWA
+ * tile and the launcher keep the OLD image, with no hint anywhere that a second
+ * field outranks the one they edited. The console preview used to render
+ * `logo` directly, so it agreed with the stale PWA — which reads exactly like
+ * "the PWA preview is broken". Returning the field name lets the UI say so.
+ */
+export function brandIdentitySource(
+  appearance: AppAppearance | undefined
+): { logo: string | undefined; field: BrandIdentityField } {
+  const inline = appLogoImage(appearance);
+  if (inline) return { logo: inline, field: appearance?.logo ? 'logo' : 'appIcon' };
+  const remoteLogo = resolveAssetUrl(appearance?.logo);
+  if (remoteLogo) return { logo: remoteLogo, field: 'logo' };
+  const remoteIcon = resolveAssetUrl(appearance?.appIcon?.image);
+  if (remoteIcon) return { logo: remoteIcon, field: 'appIcon' };
+  return { logo: undefined, field: 'none' };
+}
+
 /**
  * The administrator's logo for IDENTITY surfaces (favicon, home-screen tile,
  * desktop window/launcher icon).
@@ -217,7 +244,7 @@ export function applyBrandFavicon(appearance: AppAppearance | undefined): void {
  * logo shows up on the first online launch instead of after the next sync.
  */
 export function brandIdentityLogo(appearance: AppAppearance | undefined): string | undefined {
-  return appLogoImage(appearance) ?? resolveAssetUrl(appearance?.logo) ?? resolveAssetUrl(appearance?.appIcon?.image);
+  return brandIdentitySource(appearance).logo;
 }
 
 /**
