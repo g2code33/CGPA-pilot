@@ -80,18 +80,47 @@ export function AdminApp() {
   const { authed, catalog } = useAdmin();
   const [view, setView] = useState<View>({ name: 'overview' });
   const [saveToast, setSaveToast] = useState<string | null>(null);
-  // The phone nav strip is a horizontal scroller; when a screen deep-links into
-  // another section (Curricula → editor, AI settings → monitor, Recycle bin),
-  // the active pill can be off-screen. Scroll it into view.
-  const navStripRef = useRef<HTMLDivElement | null>(null);
-  const activeNavRef = useRef<HTMLButtonElement | null>(null);
+  // On a phone the sections live in a drawer behind a hamburger. What it
+  // replaces — a fixed bottom bar holding a Save & Publish strip over a row of
+  // scrolling pills — cost two rows of the viewport on EVERY screen, sat the
+  // publisher's thumb on top of the sections it was scrolling past, and needed
+  // 8.5rem of bottom padding so the last card of each screen could clear it.
+  // The drawer is one thumb-tap in the header, shows all fourteen sections at
+  // their real length, and hands the whole viewport back to the content.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    const pill = activeNavRef.current;
-    const strip = navStripRef.current;
-    if (!pill || !strip) return;
-    const wantLeft = pill.offsetLeft - (strip.clientWidth - pill.clientWidth) / 2;
-    strip.scrollTo({ left: Math.max(0, wantLeft), behavior: 'smooth' });
-  }, [view.name]);
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    // The page behind must not scroll: a drawer that lets the content slide
+    // under it leaves the admin reading the wrong screen when it closes.
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    // In, then back out again — a hamburger that dumps focus on the document
+    // start means a keyboard or screen-reader user loses their place twice.
+    drawerRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+      menuBtnRef.current?.focus();
+    };
+  }, [menuOpen]);
+
+  const sectionLabel =
+    NAV.find((n) => n.id === view.name)?.label ??
+    (view.name === 'editor' ? 'Editing curriculum' : view.name === 'preview' ? 'Curriculum preview' : 'Overview');
+  const openMenu = () => setMenuOpen(true);
+  const closeMenu = () => setMenuOpen(false);
+  /** A section tap navigates AND dismisses — the drawer is not a tab strip. */
+  const goToSection = (id: string) => {
+    setView({ name: id } as View);
+    setMenuOpen(false);
+  };
   const flashSave = (m: string) => {
     setSaveToast(m);
     window.setTimeout(() => setSaveToast(null), 5000);
@@ -135,17 +164,31 @@ export function AdminApp() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="app-header sticky top-0 z-20 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:hidden [--app-header-pad:0.75rem]">
+          <button
+            ref={menuBtnRef}
+            onClick={openMenu}
+            aria-expanded={menuOpen}
+            aria-controls="admin-section-drawer"
+            aria-label="Admin sections"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
+          >
+            <MenuIcon />
+          </button>
           <Brand compact appearance={catalog.appearance} />
-          <div className="ml-auto flex items-center gap-2">
-            <BackToApp />
-            <LogoutButton />
+          {/* With the bottom strip gone the header is the only place a phone
+              admin can see WHICH section is on screen — the editor and the
+              preview are not NAV entries, so they name themselves. */}
+          <span className="min-w-0 flex-1 truncate text-right text-[11px] font-black uppercase tracking-wide text-slate-500">
+            {sectionLabel}
+          </span>
+          <div className="flex items-center gap-2">
+            <BackToApp compact />
           </div>
         </header>
 
-        {/* The phone bar is TWO rows tall (Save & Publish strip + section strip)
-            plus the home-area inset — 6rem of padding used to bury the last card
-            of every admin screen behind it. */}
-        <main className="flex-1 px-4 pb-[calc(8.5rem_+_var(--safe-bottom))] pt-4 sm:px-6 sm:pb-10 xl:px-8">
+        {/* Nothing floats over the bottom of the screen on a phone now, so the
+            content only needs its own breathing room plus the gesture inset. */}
+        <main className="flex-1 px-4 pb-[calc(1.5rem_+_var(--safe-bottom))] pt-4 sm:px-6 sm:pb-10 xl:px-8">
           {view.name === 'overview' && <Overview onNavigate={(v) => setView({ name: v.name })} />}
           {view.name === 'universities' && <Universities />}
           {view.name === 'curricula' && (
@@ -178,48 +221,68 @@ export function AdminApp() {
           )}
         </main>
 
-        <nav className="app-bar fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 sm:hidden">
-          <div className="flex gap-2 border-b border-slate-200 p-2">
-            <SaveButtons onToast={flashSave} compact />
-          </div>
-          {/* Fourteen sections cannot share 360px as equal flex slices: they
-              were squeezed to their minimum, the only "selected" cue was grey
-              text, and reaching the far end of the strip was a blind scroll.
-              On a phone the strip is now PILLs — fixed size, an obvious active
-              pill, and the current one scrolls itself into view when a screen
-              deep-links into another section. */}
-          <div
-            ref={navStripRef}
-            className="flex gap-1.5 overflow-x-auto px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {NAV.map((n) => {
-              const active = view.name === n.id;
-              return (
-                <button
-                  key={n.id}
-                  data-active={active || undefined}
-                  ref={active ? activeNavRef : undefined}
-                  onClick={() => setView({ name: n.id } as View)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-[11px] font-black transition active:scale-95 ${
-                    active
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                  }`}
-                >
-                  <span className="grid h-5 w-5 place-items-center text-sm leading-none">
-                    <NavIcon appearance={catalog.appearance} slot={n.slot} fallback={n.icon} />
-                  </span>
-                  {n.label}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       </div>
 
+      {menuOpen && (
+        /* Scrim + panel. The scrim is a BUTTON, not a div with an onClick: a
+           tap outside the drawer must close it, and it must be reachable and
+           named for a keyboard and a screen reader to be a dismissal at all. */
+        <div id="admin-section-drawer" className="fixed inset-0 z-40 sm:hidden" role="dialog" aria-modal="true" aria-label="Admin sections">
+          <button className="admin-scrim absolute inset-0 bg-slate-900/45" aria-label="Close menu" onClick={closeMenu} />
+          <div
+            ref={drawerRef}
+            tabIndex={-1}
+            className="admin-drawer absolute inset-y-0 left-0 flex w-[84%] max-w-[330px] flex-col border-r border-slate-200 bg-white shadow-2xl outline-none pt-[calc(0.75rem_+_var(--safe-top))] pb-[calc(0.75rem_+_var(--safe-bottom))]"
+          >
+            <div className="flex items-center gap-2 border-b border-slate-100 px-4 pb-3">
+              <Brand appearance={catalog.appearance} />
+              <button
+                onClick={closeMenu}
+                aria-label="Close menu"
+                className="ml-auto grid h-10 w-10 place-items-center rounded-xl text-slate-500 ring-1 ring-slate-200 transition active:scale-95"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="px-4 pt-3 text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">
+              {NAV.length} sections
+            </p>
+            <nav className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+              {NAV.map((n) => {
+                const active = view.name === n.id;
+                return (
+                  <button
+                    key={n.id}
+                    onClick={() => goToSection(n.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-bold transition active:scale-[0.99] ${
+                      active ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="grid h-6 w-6 shrink-0 place-items-center text-base leading-none">
+                      <NavIcon appearance={catalog.appearance} slot={n.slot} fallback={n.icon} />
+                    </span>
+                    {n.label}
+                    {active && <span className="ml-auto text-[10px] font-black uppercase tracking-wide text-white/70">here</span>}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Publishing belongs to the whole console, not to one screen — and
+                it is exactly what the removed bottom strip used to hold. */}
+            <div className="space-y-1.5 border-t border-slate-100 px-3 pt-3">
+              <SaveButtons onToast={flashSave} />
+              <BackToApp />
+              <LogoutButton />
+            </div>
+          </div>
+        </div>
+      )}
+
       {saveToast && (
-        <div className="fixed bottom-[calc(5rem_+_var(--safe-bottom))] left-1/2 z-50 w-max max-w-[92vw] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-lg sm:bottom-6">
+        <div className="fixed bottom-[calc(1rem_+_var(--safe-bottom))] left-1/2 z-50 w-max max-w-[92vw] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-lg sm:bottom-6">
           {saveToast}
         </div>
       )}
@@ -594,7 +657,17 @@ function LogoutButton() {
 }
 
 /** Return to the students' app from the admin console. */
-function BackToApp() {
+/** Three lines, drawn rather than the ☰ glyph: emoji menu characters render
+ * with inconsistent weight (and a colour of their own) across Android skins. */
+function MenuIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 7h16M4 12h16M4 17h11" />
+    </svg>
+  );
+}
+
+function BackToApp({ compact = false }: { compact?: boolean }) {
   return (
     <button
       onClick={() => {
@@ -604,9 +677,15 @@ function BackToApp() {
           window.location.href = './index.html';
         }
       }}
-      className="w-full rounded-xl bg-brand-50 px-3 py-2 text-xs font-bold text-brand-700 ring-1 ring-brand-100 transition hover:bg-brand-100 sm:w-auto"
+      className={`${
+        compact
+          ? 'grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-sm text-brand-700 ring-1 ring-brand-100 transition active:scale-95'
+          : 'w-full rounded-xl bg-brand-50 px-3 py-2 text-xs font-bold text-brand-700 ring-1 ring-brand-100 transition hover:bg-brand-100 sm:w-auto'
+      }`}
+      title="Users app"
+      aria-label={compact ? 'Back to the users app' : undefined}
     >
-      ← Users&nbsp;app
+      {compact ? '←' : '← Users\u00a0app'}
     </button>
   );
 }

@@ -75,9 +75,13 @@ test('every bar and float in the app consumes the insets', () => {
   const classNames = [...(app + '\n' + admin).matchAll(/className=(?:"|\{`)([^"`\n]*)/g)].map((m) => m[1]);
   const headers = classNames.filter((c) => /\bapp-header\b/.test(c));
   const bars = classNames.filter((c) => /\bapp-bar\b/.test(c));
-  // Three app shells (desktop, tool, home hub) + the admin header; two bottom bars.
+  // Three app shells (desktop, tool, home hub) + the admin header. ONE bottom
+  // bar: the student's tool nav. The admin console had a bottom strip too, and
+  // it was the phone complaint — it ate two rows of the viewport on every screen
+  // and needed 8.5rem of content padding to dodge it, so its sections moved into
+  // a drawer behind a hamburger in the header (which already carries the insets).
   assert.equal(headers.length, 4, `expected 4 inset headers, got ${headers.length}`);
-  assert.equal(bars.length, 2, `expected the tool nav and the admin tab strip, got ${bars.length}`);
+  assert.equal(bars.length, 1, `the admin must not grow a bottom bar again: ${bars.join(' | ')}`);
   // Floating controls carry the inset in their own positioning utility: a `bottom-*`
   // utility sitting next to a margin rule would win by load order, so this is the only
   // form that cannot be undone by the class beside it.
@@ -131,27 +135,76 @@ test('the insets are applied once per platform, not twice', () => {
   assert.deepEqual(suspects, [], `a JS-side inset would be applied on top of the theme's:\n${suspects.join('\n')}`);
 });
 
-test('the admin phone nav is pills sized to their labels, not equal slices', () => {
-  // Fourteen sections shared 360px as `flex-1 min-w-[70px]` buttons: every label
-  // was clipped, the only "you are here" cue was grey text, and the strip scrolled
-  // blind. Pills are shrink-0 (never compressed), carry the active state as a
-  // filled pill, and the active one scrolls into view when a screen deep-links
-  // into another section (Curricula → editor, AI settings → monitor).
-  assert.doesNotMatch(admin, /min-w-\[70px\] flex-1/);
-  const strip = admin.slice(admin.indexOf('ref={navStripRef}'), admin.indexOf('const active = view.name === n.id'));
-  assert.match(strip, /overflow-x-auto/);
-  const pill = admin.slice(admin.indexOf('data-active={active || undefined}'), admin.indexOf('data-active={active || undefined}') + 900);
-  assert.match(pill, /shrink-0[^`]*whitespace-nowrap/);
-  assert.match(pill, /aria-current=\{active \? 'page'/);
-  assert.match(admin, /strip\.scrollTo\(\{ left: Math\.max\(0, wantLeft\)/);
-  assert.match(admin, /\}, \[view\.name\]\);/);
+test('the admin phone shell is a hamburger drawer, not a strip under the content', () => {
+  // Fourteen sections cannot share 360px as `flex-1 min-w-[70px]` slices: every
+  // label was clipped, the only selected cue was grey text, and reaching the far
+  // end was a blind scroll. The drawer lists them at full length instead.
+  assert.doesNotMatch(admin, /app-bar/);
+  assert.doesNotMatch(admin, /min-w-\[70px\]|navStripRef|overflow-x-auto/);
+  assert.match(admin, /aria-controls="admin-section-drawer"/);
+  assert.match(admin, /aria-expanded=\{menuOpen\}/);
+  assert.match(admin, /role="dialog"[^>]*aria-modal="true"|aria-modal="true"[^>]*role="dialog"/);
+  // 46px rows and 40px header buttons: the 34px pills were below what a thumb
+  // hits reliably on the small screens the console is opened on.
+  assert.match(admin, /min-h-\[46px\]/);
+  assert.match(admin, /grid h-10 w-10/);
+  // The panel owns the insets the header does not cover: under the status bar,
+  // above the gesture pill.
+  assert.match(admin, /pt-\[calc\(0\.75rem_\+_var\(--safe-top\)\)\]/);
+  assert.match(admin, /pb-\[calc\(0\.75rem_\+_var\(--safe-bottom\)\)\]/);
 });
 
-test('the admin content area is padded past BOTH rows of the phone bar', () => {
-  // The bar is two rows (Save & Publish strip + section pills) above the gesture
-  // inset. 6rem of bottom padding buried the last card of every admin screen —
-  // and a tall phone keyboard could leave it under the bar entirely.
-  const main = admin.slice(admin.indexOf('<main className='), admin.indexOf('<main className=') + 200);
-  assert.match(main, /pb-\[calc\(8\.5rem_\+_var\(--safe-bottom\)\)\]/);
-  assert.match(main, /sm:pb-10/);
+test('the drawer is dismissible the way a panel has to be', () => {
+  // The scrim is a named BUTTON (a div with onClick is not a dismissal a
+  // keyboard or a screen reader can reach), Escape works, and a section tap
+  // navigates AND closes — a drawer that stays open after choosing a section is
+  // a second screen to clear before reading the one you asked for.
+  assert.match(admin, /className="admin-scrim[^"]*"[^>]*aria-label="Close menu" onClick=\{closeMenu\}/);
+  assert.match(admin, /if \(e\.key === 'Escape'\) setMenuOpen\(false\)/);
+  const go = admin.slice(admin.indexOf('const goToSection'), admin.indexOf('const goToSection') + 220);
+  assert.match(go, /setView\(\{ name: id \} as View\)/);
+  assert.match(go, /setMenuOpen\(false\)/);
+  // Page behind is frozen while it is open, and only while it is open.
+  const eff = admin.slice(admin.indexOf('const onKey = (e: KeyboardEvent)'), admin.indexOf('const openMenu'));
+  assert.match(eff, /document\.body\.style\.overflow = 'hidden'/);
+  assert.match(eff, /document\.body\.style\.overflow = prevOverflow/);
+  // Focus in, focus back out.
+  assert.match(eff, /drawerRef\.current\?\.focus\(\)/);
+  assert.match(eff, /menuBtnRef\.current\?\.focus\(\)/);
+});
+
+test('publishing stays one tap away without a bar welded to the viewport', () => {
+  // The bottom strip used to carry Save & Publish on a phone; removing the strip
+  // must not remove the action. It now sits at the foot of the drawer, and the
+  // Overview screen still leads with it.
+  const drawer = admin.slice(admin.indexOf('role="dialog"'), admin.indexOf('{saveToast &&'));
+  assert.match(drawer, /<SaveButtons onToast=\{flashSave\} \/>/);
+  assert.match(drawer, /<BackToApp \/>/);
+  assert.match(drawer, /<LogoutButton \/>/);
+  assert.doesNotMatch(admin, /SaveButtons onToast=\{flashSave\} compact/);
+  // Nothing floats over the content now: the 8.5rem reservation is gone, and the
+  // toast sits on the gesture inset instead of under a bar.
+  assert.match(admin, /pb-\[calc\(1\.5rem_\+_var\(--safe-bottom\)\)\]/);
+  assert.doesNotMatch(admin, /pb-\[calc\(8\.5rem/);
+  assert.match(admin, /fixed bottom-\[calc\(1rem_\+_var\(--safe-bottom\)\)\]/);
+});
+
+test('the drawer animates on transform and honours reduced motion', () => {
+  // A slide built from `left`/`width` re-lays-out fourteen list items per frame —
+  // the stutter that makes a phone console feel cheap.
+  const block2 = css.slice(css.indexOf('.admin-drawer'), css.indexOf('PRINT SYSTEM'));
+  assert.match(block2, /animation: cgpa-drawer-in \d+ms/);
+  assert.match(block2, /transform: translateX\(-100%\)/);
+  assert.match(block2, /prefers-reduced-motion: reduce[\s\S]{0,160}animation: none/);
+});
+test('the phone header says which section the drawer opened', () => {
+  // The strip used to double as the "you are here" cue; the drawer is a tap
+  // away, so the header has to name the screen instead of just the brand.
+  assert.match(admin, /\{sectionLabel\}/);
+  assert.match(admin, /NAV\.find\(\(n\) => n\.id === view\.name\)\?\.label/);
+  // 'editor' and 'preview' are not NAV entries — without the fallback the
+  // header would claim "Overview" while an entire curriculum was open.
+  assert.match(admin, /'Editing curriculum'/);
+  assert.match(admin, /'Curriculum preview'/);
+  assert.match(admin, /truncate text-right/);
 });

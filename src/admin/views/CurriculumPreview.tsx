@@ -72,13 +72,17 @@ export function CurriculumPreview({
                         {active.reduce((s, c) => s + c.creditHours, 0)} cr
                       </span>
                     </div>
-                    <table className="w-full text-[11px]">
+                    {/* table-fixed with real widths: at 360px an auto table let a
+                        long course name take the whole row and push the credit
+                        count out of the card, which is the one number the admin
+                        is checking in a preview. */}
+                    <table className="w-full table-fixed text-[11px]">
                       <tbody className="divide-y divide-slate-100">
                         {active.map((c) => (
-                          <tr key={c.id}>
-                            <td className="py-1 font-mono font-bold text-slate-700">{c.code}</td>
-                            <td className="py-1 text-slate-600">{c.name}</td>
-                            <td className="py-1 text-right font-bold tabular-nums text-slate-700">
+                          <tr key={c.id} className="align-top">
+                            <td className="w-[84px] py-1 pr-1 font-mono font-bold text-slate-700">{c.code}</td>
+                            <td className="py-1 break-words text-slate-600">{c.name}</td>
+                            <td className="w-[34px] py-1 text-right font-bold tabular-nums text-slate-700">
                               {c.creditHours}
                             </td>
                           </tr>

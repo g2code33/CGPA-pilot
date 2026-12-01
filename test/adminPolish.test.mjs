@@ -67,7 +67,7 @@ test('wide screens get the room; phones keep the tight column', () => {
   assert.match(shell, /xl:w-72/);
   assert.match(shell, /sm:px-6[\s\S]{0,30}xl:px-8/);
   // The phone chrome from the last release must not be lost while widening.
-  assert.match(shell, /pb-\[calc\(8\.5rem_\+_var\(--safe-bottom\)\)\]/);
+  assert.match(shell, /pb-\[calc\(1\.5rem_\+_var\(--safe-bottom\)\)\]/);
 });
 
 test('the overview pairs its cards and puts publishing first, full width', () => {
