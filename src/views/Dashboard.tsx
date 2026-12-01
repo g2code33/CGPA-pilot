@@ -109,9 +109,15 @@ export function Dashboard({ onNavigate }: { onNavigate: (t: Tab) => void }) {
             <p className="mt-2 text-xs font-semibold text-brand-100">
               🏅 {journeyIncomplete ? 'History incomplete' : model.currentClassLabel ?? 'Awaiting data'}
             </p>
-            <p className="text-xs text-brand-200">
-              Level {model.currentLevel * 100} · {model.creditsCompleted}{' '}
+            {/* Two facts, two lines: the level the student is IN and the credits
+                confirmed beneath it. This line used to print only the confirmed
+                level ("Level 200") under a "Current position" eyebrow, so a
+                student who had just entered Level 300 read their own level as 200. */}
+            <p className="text-xs font-bold text-brand-100">{model.position?.acting ?? `Level ${model.currentLevel * 100}`}</p>
+            <p className="text-[11px] text-brand-200">
+              {model.creditsCompleted}{' '}
               {model.pendingCreditsInBase ? 'total credits' : 'graded credits'}
+              {model.position?.confirmedIsExact ? ` · through ${model.position.confirmed}` : ''}
             </p>
           </div>
           <div className="text-right">
@@ -159,7 +165,13 @@ export function Dashboard({ onNavigate }: { onNavigate: (t: Tab) => void }) {
                   <span className="text-base">📈</span>
                   <span>
                     Your journey: <b>{journey.firstCgpa.toFixed(2)}</b> (Level 100) →{' '}
-                    <b>{journey.finalCgpa.toFixed(2)}</b> (Level {journey.currentLevelIndex * 100})
+                    <b>{journey.finalCgpa.toFixed(2)}</b>{' '}
+                    (Level {(journey.finalLevelIndex ?? journey.currentLevelIndex) * 100}
+                    {journey.finalLevelIndex !== null &&
+                    journey.finalLevelIndex !== journey.currentLevelIndex
+                      ? ' confirmed'
+                      : ''}
+                    )
                   </span>
                   <span className="flex items-center gap-1">
                     {journey.levels.map((l) => (

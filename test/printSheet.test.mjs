@@ -355,3 +355,50 @@ test('one ROW per section, and a page break only where the document asks for one
   const src = readFileSync(new URL('../src/services/scopedPrint.ts', import.meta.url), 'utf8');
   assert.match(src, /breakBefore: s\.pageBreakBefore/);
 });
+
+// ── The milestone table on paper == the milestone table on screen ─────────
+// The print sheet and the multi-section report each hand-rolled their own copy
+// of the flight-path table, both filtered to level ends, and both printed a bare
+// "Now" instead of the position sentence. On paper a mid-semester student got a
+// shorter plan than the one on their screen, with a "Now" row that named no level
+// — the one line on the sheet that has to say which level it is talking about.
+// One shared row builder now feeds both.
+test('flightTableRows keeps the acted-on semester and the full position sentence', async () => {
+  const fp = await import('../src/services/flightPathService.ts');
+  const grading = { id: 'g', name: 'g', bands: [{ grade: 'A', minScore: 0, maxScore: 100, points: 4.0 }] };
+  const model = fp.buildFlightPath(
+    {
+      currentPoints: 252.8,
+      currentCredits: 79,
+      currentCgpa: 3.2,
+      currentLevelIndex: 2,
+      currentSemesterIndex: 2,
+      semesterRole: 'finish-current',
+      nowDetail: 'Now · Level 300 · Semester 1 — confirmed through Level 200 · Semester 2 (you are finishing this semester)',
+      remainingSlots: [
+        { levelIndex: 3, levelLabel: 'Level 300', semesterIndex: 1, label: 'Level 300 · Semester 1', credits: 17, courseCount: 5 },
+        { levelIndex: 3, levelLabel: 'Level 300', semesterIndex: 2, label: 'Level 300 · Semester 2', credits: 17, courseCount: 5 },
+        { levelIndex: 4, levelLabel: 'Level 400', semesterIndex: 1, label: 'Level 400 · Semester 1', credits: 18, courseCount: 5 },
+      ],
+      assumedFutureGpa: 3.2,
+      targetCgpa: 3.6,
+      fallbackCreditsPerSemester: 18,
+      fallbackSemesterCount: 6,
+    },
+    grading,
+    { id: 'c', name: 'c', bands: [{ label: 'Pass', minCgpa: 0, maxCgpa: 4 }].map((b) => ({ id: 'p', tone: 'gray', ...b })) }
+  );
+  const rows = fp.flightTableRows(model.milestones);
+  const names = rows.map((r) => r[0]);
+  assert.ok(names[0].startsWith('Now ·'), 'the Now row must carry the position sentence, not a bare "Now"');
+  assert.match(names[0], /confirmed through Level 200 · Semester 2/);
+  assert.ok(
+    names.some((n) => /Finish Level 300 — Semester 1/.test(n)),
+    'the semester the student is finishing must be on the paper too'
+  );
+  // Four cells per row, exactly the columns the sheet and the report declare.
+  assert.ok(rows.every((r) => r.length === 4));
+  // Nothing printed is a superset/subset of the on-screen list: same filter.
+  const shown = model.milestones.filter((m) => m.kind === 'current' || m.isLevelEnd || m.isGraduation || m.isActedOn);
+  assert.equal(rows.length, shown.length);
+});

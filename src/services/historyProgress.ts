@@ -56,6 +56,14 @@ export interface HistoryJourney {
    * A partial history never yields a headline number.
    */
   finalCgpa: number | null;
+  /**
+   * Which level that headline was typed AT, i.e. the level it is cumulative
+   * THROUGH. Not always `currentLevelIndex`: a student who just entered Level
+   * 300 has no Level 300 entry to make, so their headline is the Level 200
+   * cumulative — and labelling it "Level 300" claims a confirmation that never
+   * happened (the same mistake the Milestones and Flight Path rows made).
+   */
+  finalLevelIndex: number | null;
   trend: 'up' | 'down' | 'flat' | null;
 }
 
@@ -200,6 +208,7 @@ export function historyJourney(input: HistoryJourneyInput): HistoryJourney {
   let enteredCredits = 0;
   let firstCgpa: number | null = null;
   let finalCgpa: number | null = null;
+  let finalLevelIndex: number | null = null;
 
   const from = 1;
   const to = Math.max(1, currentLevelIndex);
@@ -229,6 +238,7 @@ export function historyJourney(input: HistoryJourneyInput): HistoryJourney {
       // headline is simply the MOST RECENT value entered — never a
       // re-weighted average of the boxes.
       finalCgpa = cgpa;
+      finalLevelIndex = lv;
     } else if (required) {
       missingRequired.push(lv);
     }
@@ -258,6 +268,7 @@ export function historyJourney(input: HistoryJourneyInput): HistoryJourney {
     enteredCredits,
     firstCgpa,
     finalCgpa: missingRequired.length === 0 ? finalCgpa : null,
+    finalLevelIndex: missingRequired.length === 0 ? finalLevelIndex : null,
     trend,
   };
 }

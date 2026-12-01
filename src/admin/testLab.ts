@@ -403,6 +403,7 @@ export function runLabCase(c: LabCase): LabResult {
           currentCredits: completed,
           currentCgpa: c.currentCgpa ?? null,
           currentLevelIndex: level,
+          currentSemesterIndex: c.currentSemester ?? 1,
           remainingSlots: progress.remainingSlots,
           targetCgpa: target,
           userGpa: c.userScenarioGpa ?? c.futureGpa ?? ceiling,

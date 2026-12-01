@@ -47,7 +47,9 @@ function analyze(over = {}) {
       currentPoints: over.currentPoints ?? 3.0 * 36, // 108
       currentCredits: over.currentCredits ?? 36,
       currentCgpa: over.currentCgpa ?? 3.0,
-      currentLevelIndex: 1,
+      currentLevelIndex: over.currentLevelIndex ?? 1,
+      currentSemesterIndex: over.currentSemesterIndex,
+      semesterRole: over.semesterRole,
       remainingSlots,
       targetCgpa: over.target ?? 3.6,
       userGpa: over.userGpa ?? 3.2,
@@ -171,4 +173,43 @@ test('a 5-point ceiling flows through best case and feasibility', () => {
   assert.equal(a.scenarios.best.futureGpa, 5.0);
   // best graduation = (144 + 5*54)/90 = 414/90 = 4.6 ≥ 4.5
   assert.ok(a.stages[2].projected.best >= 4.5 - 1e-9);
+});
+
+// ── Stage rows that match the plotted path ────────────────────────────────
+// The mini graph plots every leg while the table used to list only level ends,
+// so the plotted point for the student's own semester had no row: the graph said
+// "there is a semester here" and the table said nothing about it. `isActedOn`
+// gives views the flag that keeps the two lists describing one journey.
+test('stages: the semester being finished is its own stage', () => {
+  const a = analyze({ semesterRole: 'finish-current', currentLevelIndex: 1, currentSemesterIndex: 2 });
+  const acted = a.stages.find((s) => s.isActedOn);
+  assert.ok(acted, 'a finish-current student must have an acted-on stage');
+  assert.equal(acted.isLevelEnd, false);
+  assert.match(acted.detail, /Finish Level 200 — Semester 1/);
+  assert.equal(a.stages.filter((s) => s.isActedOn).length, 1);
+});
+
+test('stages: awaiting release names the semester whose results are pending', () => {
+  const a = analyze({ semesterRole: 'upon-release', currentLevelIndex: 1, currentSemesterIndex: 2 });
+  assert.match(a.stages[0].detail, /Results for Level 200 — Semester 1/);
+});
+
+test('stages: a released student walks pure level ends', () => {
+  const a = analyze();
+  assert.equal(a.stages.filter((s) => s.isActedOn).length, 0);
+});
+
+// The column used to be captioned "Best achievable CGPA from this stage
+// forward", which promises a FINAL ceiling; the value is the best CGPA the
+// student can be standing at WHEN THE STAGE CLOSES. Same numbers, and the
+// wording now says so — a 3.45 mid-programme row must not read as a ceiling
+// that later rises to 3.74.
+test('maxPossibleCgpa is the best standing AT that stage, so it climbs as stages close', () => {
+  const a = analyze();
+  const withNow = [a.currentCgpa ?? 0, ...a.stages.map((s) => s.maxPossibleCgpa)];
+  for (let i = 1; i < withNow.length; i++) {
+    assert.ok(withNow[i] >= withNow[i - 1] - 1e-9, `stage ${i} maxPossible went down`);
+  }
+  const last = a.stages[a.stages.length - 1];
+  assert.equal(last.maxPossibleCgpa, last.projected.best);
 });

@@ -28,7 +28,10 @@ university values are hard-coded in components:
 | curriculumService | `src/services/curriculumService.ts` | catalog lookups, active/published curriculum selection, flattening/credits, validation, remote refresh (optional) |
 | gradingService | `src/services/gradingService.ts` | score↔grade↔points conversions per a `GradingSystem` |
 | classificationService | `src/services/classificationService.ts` | degree classification per a `ClassificationSystem` |
-| cgpaCalculationService | `src/services/cgpaCalculationService.ts` | course/semester/history totals, confirmed record |
+| coreCgpaService | `src/services/coreCgpaService.ts` | **the** CGPA engine — credit-weighted `Σ(cr×pts)/Σ(cr)` over graded courses only; a pending course contributes nothing (never an average of semester GPAs) |
+| semesterModel | `src/services/semesterModel.ts` | standing (released / not released / just started) → confirmed position, pending load, `confirmedLabel`/`actingLabel` and the one `nowPositionText` sentence every surface quotes |
+| historyProgress | `src/services/historyProgress.ts` | per-level cumulative CGPA history for GPA-History mode, incl. the incomplete-journey flag |
+| structureService | `src/services/structureService.ts` | progress-through-a-slot over a published curriculum (completed/remaining credits, previous slot) |
 | projectionService | `src/services/projectionService.ts` | feasibility, max possible CGPA, required future GPA, flight path, milestones |
 | scenarioService | `src/services/scenarioService.ts` | what-if runs, pending collection, next-semester scenarios |
 | pilotBriefService | `src/services/pilotBriefService.ts` | the Pilot Brief text |

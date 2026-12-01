@@ -14,6 +14,7 @@ import { pendingProjection, type PendingProjection } from '../services/pendingSe
 import { buildDashboard, type DashboardModel } from '../services/dashboardService';
 import {
   resolveSemesterModel,
+  nowPositionText,
   ROLE_META,
   type SemesterRole,
   type Standing,
@@ -295,6 +296,7 @@ export function useDerived() {
       // Let the dashboard/print text reflect the same role as the UI.
       semesterRole,
       standing,
+      position: model ? nowPositionText(model) : undefined,
       pendingCredits: snapshot.pendingCreditHours,
       pendingCreditsInBase: snapshot.pendingIncludedInBase,
     });
@@ -318,6 +320,10 @@ export function useDerived() {
       semesterRole,
       confirmedPosition,
       roleMeta,
+      /** "Now · Level 300 · Semester 1" + "confirmed through Level 200 · Semester 2".
+       *  Every surface that names the student's present moment reads this, so the
+       *  two facts can never be printed as one level again. */
+      position: nowPositionText(model),
       historyLast,
       // GPA-History: how the chosen level's entry is interpreted (null in
       // Current mode) — drives the input box label/visibility.

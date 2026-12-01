@@ -174,3 +174,42 @@ test('levelCgpaFor ignores pending rows and invalid values', () => {
   assert.equal(levelCgpaFor([entry(1, null)], 1), null);
   assert.equal(levelCgpaFor([], 1), null);
 });
+
+// The journey strip's headline is a CUMULATIVE value, so it must name the level
+// it is cumulative THROUGH. A student who entered Levels 100–200 and has just
+// started Level 300 is complete (Level 300 is not required yet) — and the strip
+// used to print "(Level 300)" beside the Level 200 number, claiming a
+// confirmation that never happened.
+test('finalLevelIndex names the level the headline was typed at, not the level in progress', () => {
+  const justStarted = historyJourney({
+    semesters: [entry(1, 2.8), entry(2, 3.31)],
+    currentLevelIndex: 3,
+    standing: 'justStarted',
+    levelCreditsFor: creditsOf({ 1: 40, 2: 40, 3: 40 }),
+  });
+  assert.equal(justStarted.complete, true, 'a fresh Level 300 needs no entry of its own');
+  assert.equal(justStarted.finalCgpa, 3.31);
+  assert.equal(justStarted.finalLevelIndex, 2);
+  assert.notEqual(justStarted.finalLevelIndex, justStarted.currentLevelIndex);
+
+  const released = historyJourney({
+    semesters: [entry(1, 2.8), entry(2, 3.31), entry(3, 3.4)],
+    currentLevelIndex: 3,
+    standing: 'released',
+    currentEntryKind: 'whole-level',
+    levelCreditsFor: creditsOf({ 1: 40, 2: 40, 3: 40 }),
+  });
+  assert.equal(released.finalCgpa, 3.4);
+  assert.equal(released.finalLevelIndex, 3, 'a released whole-level entry confirms its own level');
+
+  const partial = historyJourney({
+    semesters: [entry(1, 2.8)],
+    currentLevelIndex: 3,
+    standing: 'released',
+    currentEntryKind: 'whole-level',
+    levelCreditsFor: creditsOf({ 1: 40, 2: 40, 3: 40 }),
+  });
+  assert.equal(partial.complete, false);
+  assert.equal(partial.finalCgpa, null);
+  assert.equal(partial.finalLevelIndex, null, 'no headline, so no level to claim either');
+});

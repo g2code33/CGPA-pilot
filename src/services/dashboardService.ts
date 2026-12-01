@@ -21,6 +21,7 @@ import {
   type NextSemesterPlan,
 } from './nextSemesterService';
 import { buildFlightPath, type FlightPathModel } from './flightPathService';
+import type { NowPosition } from './semesterModel';
 import type { SemesterSlot } from './structureService';
 
 export interface DashboardModel {
@@ -54,6 +55,8 @@ export interface DashboardModel {
   /** Semantic semester role (how the planner names the act-on semester). */
   semesterRole: 'finish-current' | 'upon-release' | 'next-semester';
   standing: 'released' | 'notReleased' | 'justStarted';
+  /** The present moment as a pre-composed pair of strings (semesterModel). */
+  position: NowPosition | null;
 
   /** Plain-language brief lines. */
   brief: string[];
@@ -78,6 +81,8 @@ export interface DashboardInput {
   institutionLabel: string;
   /** Semantic semester role (how the planner screen names the act-on semester). */
   semesterRole?: 'finish-current' | 'upon-release' | 'next-semester';
+  /** Built by semesterModel.nowPositionText in `useDerived`. */
+  position?: NowPosition;
   standing?: 'released' | 'notReleased' | 'justStarted';
   /** Credits awaiting release (for accurate wording). */
   pendingCredits?: number;
@@ -149,12 +154,16 @@ export function buildDashboard(i: DashboardInput): DashboardModel {
       currentCredits: i.currentCredits,
       currentCgpa: i.currentCgpa,
       currentLevelIndex: i.currentLevelIndex,
+      currentSemesterIndex: i.currentSemesterIndex,
       remainingSlots: i.remainingSlots,
       assumedFutureGpa: assumed,
       targetCgpa: i.targetCgpa,
       fallbackCreditsPerSemester: 18,
       fallbackSemesterCount: 6,
       semesterRole: i.semesterRole,
+      // The hero card, the compact graph and the printed sheet all quote this
+      // one string for their "Now" row, so they cannot disagree about levels.
+      nowDetail: i.position?.detail,
     },
     i.grading,
     i.classification
@@ -174,8 +183,16 @@ export function buildDashboard(i: DashboardInput): DashboardModel {
       i.pendingCreditsInBase && i.pendingCredits
         ? ` (${i.pendingCredits} of those are still pending and already count at 0)`
         : '';
+    // "at Level N" used to be the CONFIRMED level, which for a mid-semester
+    // student is the PREVIOUS one — so the brief told a student who had just
+    // entered Level 300 that their CGPA was "at Level 200".
+    const where = i.position
+      ? i.position.confirmedIsExact
+        ? ` in ${i.position.acting}, with results confirmed through ${i.position.confirmed}`
+        : ` in ${i.position.acting} (not yet confirmed against a published curriculum)`
+      : ` at Level ${i.currentLevelIndex * 100}`;
     brief.push(
-      `Current CGPA ${i.currentCgpa.toFixed(2)}${currentClass ? ` (${currentClass.label})` : ''} at Level ${i.currentLevelIndex * 100}, over ${i.currentCredits} ${creditWord}${pendingNote}.`
+      `Current CGPA ${i.currentCgpa.toFixed(2)}${currentClass ? ` (${currentClass.label})` : ''}${where} — over ${i.currentCredits} ${creditWord}${pendingNote}.`
     );
     brief.push(`Target: ${i.targetCgpa.toFixed(2)}${targetClass ? ` (${targetClass.label})` : ''}.`);
     brief.push(`Flight status: ${targetAnalysis.statusLabel}.`);
@@ -234,6 +251,7 @@ export function buildDashboard(i: DashboardInput): DashboardModel {
     institutionLabel: i.institutionLabel,
     semesterRole: i.semesterRole ?? 'next-semester',
     standing: i.standing ?? 'released',
+    position: i.position ?? null,
     brief,
     hasData: i.currentCgpa !== null,
   };

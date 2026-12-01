@@ -88,6 +88,18 @@ export interface SemesterModel {
    * confirmed credits and reports as pending for the upon-release projection.
    */
   pendingCreditHours: number;
+  /**
+   * True when `confirmedPosition` is a REAL curriculum position (the semester
+   * before the student's selection, found in the published structure). When
+   * false there is no curriculum to point at, so the "confirmed" position is
+   * only the student's own selection — and must never be described as
+   * "confirmed through Level N", because nothing has confirmed it.
+   */
+  confirmedIsExact: boolean;
+  /** "Level 200 · Semester 2" — how to name the confirmed position. */
+  confirmedLabel: string;
+  /** "Level 300 · Semester 1" — the semester the student is acting on. */
+  actingLabel: string;
   /** Semester structure still ahead of the CONFIRMED position. */
   remainingSlots: ReturnType<typeof progressThrough>['remainingSlots'];
   /** Credits still ahead of the confirmed position (may be 0 when unpublished). */
@@ -139,9 +151,17 @@ export function resolveSemesterModel(
       ? confirmedCredits + pendingCreditHours
       : confirmedCredits;
 
+  const exact =
+    input.mode === 'history'
+      ? !!input.historyLast
+      : input.standing === 'released' || !!previousSlot(input.curriculum, input.levelIndex, input.semesterIndex);
+
   return {
     role,
     confirmedPosition: { levelIndex: confirmedLevel, semesterIndex: confirmedSem },
+    confirmedIsExact: exact,
+    confirmedLabel: slotLabel(input.curriculum, confirmedLevel, confirmedSem),
+    actingLabel: slotLabel(input.curriculum, input.levelIndex, input.semesterIndex),
     confirmedCredits,
     accountedCompletedCredits,
     pendingCreditHours,
@@ -222,6 +242,92 @@ export function toolNameFor(role: SemesterRole): string {
     default:
       return 'Next Semester';
   }
+}
+
+/** "Level 300 · Semester 1", using the curriculum's own labels when present. */
+export function slotLabel(
+  curriculum: CurriculumVersion | undefined,
+  levelIndex: number,
+  semesterIndex: number
+): string {
+  const level = curriculum?.levels.find((l) => l.index === levelIndex);
+  const sem = level?.semesters.find((x) => x.index === semesterIndex);
+  // An empty label is as good as no label: a draft curriculum can carry levels
+  // and semesters without having named them yet.
+  const levelName = level?.label?.trim() || `Level ${levelIndex * 100}`;
+  const semName = sem?.label?.trim() || `Semester ${semesterIndex}`;
+  return `${levelName} · ${semName}`;
+}
+
+/**
+ * The ONE way the app names the student's present moment.
+ *
+ * This used to be composed independently by the Milestones table (which labelled
+ * the row with the CONFIRMED level: "Now · Level 200") and by Flight Path (which
+ * labelled it with the SELECTED level: "Confirmed through Level 300"). Both were
+ * quoting a true number, and the two screens contradicted each other — a student
+ * who just entered Level 300 saw "Level 200" on one tab and "confirmed through
+ * Level 300" on another, which reads as either a wrong level or a duplicated
+ * milestone. "Where you are" and "what is confirmed" are two different facts, so
+ * the sentence now says both, from one builder, everywhere.
+ */
+/** Everything a surface needs to name the student's present moment. */
+export interface NowPosition {
+  /** "Now · Level 300 · Semester 1" — where the student IS. */
+  stage: string;
+  /** "confirmed through Level 200 · Semester 2 — you are finishing this semester". */
+  note: string;
+  /** The two in one line, for tables and print without a sub-line. */
+  detail: string;
+  /** The two halves on their own, for tiles that lay them out separately. */
+  acting: string;
+  confirmed: string;
+  /** False when there is no published curriculum to confirm anything against. */
+  confirmedIsExact: boolean;
+}
+
+export function nowPositionText(
+  model: Pick<SemesterModel, 'role' | 'confirmedIsExact' | 'confirmedLabel' | 'actingLabel'>
+): NowPosition {
+  const stage = `Now · ${model.actingLabel}`;
+  // A released student's "now" IS their confirmed position — the two labels are
+  // the same semester — so the sentence must not print that semester twice.
+  if (model.confirmedIsExact && model.confirmedLabel === model.actingLabel) {
+    const note = 'all results through here are released';
+    return {
+      stage,
+      note,
+      detail: `${stage} (${note})`,
+      acting: model.actingLabel,
+      confirmed: model.confirmedLabel,
+      confirmedIsExact: true,
+    };
+  }
+  const bare = {
+    stage,
+    acting: model.actingLabel,
+    confirmed: model.confirmedLabel,
+    confirmedIsExact: model.confirmedIsExact,
+  };
+  if (!model.confirmedIsExact) {
+    const note = 'your entry — not yet confirmed against a published curriculum';
+    return { ...bare, note, detail: `${stage} (${note})` };
+  }
+  // Each role gets a WHOLE clause, never a stem another surface completes: the
+  // first version grafted "you are" onto "results pending release"
+  // and printed "you are results pending release".
+  const tail =
+    model.role === 'finish-current'
+      ? 'you are finishing this semester'
+      : model.role === 'upon-release'
+        ? 'you have written this semester and its results await release'
+        : null;
+  const through = `confirmed through ${model.confirmedLabel}`;
+  return {
+    ...bare,
+    note: tail ? `${through} — ${tail}` : through,
+    detail: tail ? `${stage} — ${through} (${tail})` : `${stage} (${through})`,
+  };
 }
 
 /** One-line hint that accompanies the dynamic tool name. */

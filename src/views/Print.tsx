@@ -3,6 +3,7 @@ import { Card, SectionTitle, Note } from '../components/ui';
 import { printAppLogo, tagline } from '../config/branding';
 import { getRuntimeCatalog } from '../config/runtime';
 import { htmlTable, printFileName, printHtml, sectionHeading } from '../services/scopedPrint';
+import { flightTableRows } from '../services/flightPathService';
 import {
   summaryReport,
   fullReport,
@@ -44,14 +45,7 @@ export function PrintView() {
       title: 'Print Flight Path',
       desc: 'Trajectory graph, current position, target line, milestones and assumptions — use the Flight Path tab for the full graph sheet.',
       run: () => {
-        const rows = m.flightPath.milestones
-          .filter((p) => p.kind === 'current' || p.isLevelEnd || p.isGraduation)
-          .map((p) => [
-            p.kind === 'current' ? 'Now' : p.detail,
-            String(p.cumulativeCredits),
-            p.projectedCgpa.toFixed(2),
-            p.requiredCgpa === null ? '—' : p.requiredCgpa.toFixed(2),
-          ]);
+        const rows = flightTableRows(m.flightPath.milestones);
         const html = `${sectionHeading('🛩️', 'Flight path & milestones')}
           <p style="font-size:10px;color:#64748b;">Current CGPA ${m.currentCgpa?.toFixed(2) ?? '—'} · Target ${m.targetCgpa.toFixed(2)} (a goal). Projected trajectory assumes a steady future GPA — a scenario, not a guaranteed outcome. The full colour graph prints from the Flight Path tab.</p>
           <div class="print-card">${rowsTable(rows)}</div>`;

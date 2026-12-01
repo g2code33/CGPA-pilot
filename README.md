@@ -136,7 +136,10 @@ src/
     curriculumService.ts         catalog lookups, published-curriculum selection, validation
     gradingService.ts            score↔grade↔points (per a GradingSystem)
     classificationService.ts     degree classification (per a ClassificationSystem)
-    cgpaCalculationService.ts    course/semester/history/confirmed totals
+    coreCgpaService.ts           THE CGPA engine: credit-weighted, never an average of GPAs
+    semesterModel.ts             standing → confirmed position, pending load, role wording
+    historyProgress.ts           per-level cumulative CGPA history (GPA-History mode)
+    structureService.ts          progress-through-level maths over a published curriculum
     projectionService.ts         feasibility, max-possible CGPA, required GPA, flight path
     scenarioService.ts           what-if runs, next-semester scenarios
     pilotBriefService.ts         Pilot Brief text

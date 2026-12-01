@@ -14,6 +14,7 @@ import {
 } from './scopedPrint';
 import type { DashboardModel } from './dashboardService';
 import { planSectionNoun } from './dashboardService';
+import { flightTableRows } from './flightPathService';
 
 /**
  * The brief as a bullet list. An EMPTY one must not print: a <ul> with no
@@ -75,15 +76,7 @@ export function fullReport(
   const summary = `${sectionHeading('🧾', 'Summary')}${summaryReport(m).html}`;
 
   // Flight path / milestones.
-  const fp = m.flightPath.milestones;
-  const pathRows = fp
-    .filter((p) => p.kind === 'current' || p.isLevelEnd || p.isGraduation)
-    .map((p) => [
-      p.kind === 'current' ? 'Now' : p.detail,
-      String(p.cumulativeCredits),
-      p.projectedCgpa.toFixed(2),
-      p.requiredCgpa === null ? '—' : p.requiredCgpa.toFixed(2),
-    ]);
+  const pathRows = flightTableRows(m.flightPath.milestones);
   const flightHtml = `${sectionHeading('🛩️', 'Flight path & milestones')}
     <p style="font-size:10px;color:#64748b;margin:0 0 6px;">
       Current position: ${m.currentCgpa === null ? '—' : m.currentCgpa.toFixed(2)} · Target: ${m.targetCgpa.toFixed(2)} (green line).

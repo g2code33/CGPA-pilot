@@ -37,6 +37,12 @@ export interface FlightMilestone {
   requiredCgpa: number | null;
   isLevelEnd: boolean;
   isGraduation: boolean;
+  /**
+   * The semester the student is IN or has just written (the first leg, when the
+   * standing is 'just started' / 'not released'). A table that lists only level
+   * ends drops it, so the student's own current semester appears nowhere.
+   */
+  isActedOn: boolean;
 }
 
 export interface FlightPathModel {
@@ -67,9 +73,37 @@ export interface FlightLeg {
  * data, or synthesizing two-semesters-per-level legs when there is no
  * curriculum at all. Shared by the flight path and milestone analyses.
  */
+/**
+ * The milestone table exactly as it should be printed: the confirmed "Now" row,
+ * the semester the student is acting on, and every level end — as four
+ * [milestone, credits, projected, required] cells.
+ *
+ * The print sheet and the multi-section report each used to hand-roll this same
+ * list, and both filtered to level ends only, so a printed plan dropped the
+ * semester the student is actually working on while the on-screen table kept it:
+ * the paper contradicted the screen for mid-semester students. Both surfaces now
+ * call this, and `isActedOn` belongs in the filter for the same reason it was
+ * added to the views.
+ */
+export function flightTableRows(milestones: FlightMilestone[]): string[][] {
+  return milestones
+    .filter((m) => m.kind === 'current' || m.isLevelEnd || m.isGraduation || m.isActedOn)
+    .map((m) => [
+      // The "Now" milestone carries the full position sentence from
+      // semesterModel.nowPositionText — printing a bare "Now" threw away the only
+      // part that told the student WHICH level "now" is and what is confirmed.
+      m.detail,
+      String(m.cumulativeCredits),
+      m.projectedCgpa.toFixed(2),
+      m.requiredCgpa === null ? '—' : m.requiredCgpa.toFixed(2),
+    ]);
+}
+
 export function buildFlightLegs(input: {
   remainingSlots: SemesterSlot[];
   currentLevelIndex: number;
+  /** The confirmed semester within the level (1 or 2). */
+  currentSemesterIndex?: number;
   fallbackCreditsPerSemester: number;
   fallbackSemesterCount: number;
 }): { legs: FlightLeg[]; fallback: boolean } {
@@ -86,10 +120,15 @@ export function buildFlightLegs(input: {
     };
   }
   const legs: FlightLeg[] = [];
+  // Two semesters per level, starting from the semester AFTER the confirmed
+  // one. A student confirmed through Level 300 · Semester 1 still has Level 300
+  // · Semester 2 to write, so starting every fallback at Semester 1 of the next
+  // level silently deletes a semester (and its credits) from the plan.
+  const firstFuture = input.currentLevelIndex * 2 + (input.currentSemesterIndex === 1 ? 1 : 2);
   for (let i = 0; i < input.fallbackSemesterCount; i++) {
-    const n = i + 1;
-    const levelIndex = input.currentLevelIndex + Math.ceil(n / 2);
-    const semesterIndex = ((n - 1) % 2) + 1;
+    const slot = firstFuture + i;
+    const levelIndex = Math.floor(slot / 2);
+    const semesterIndex = (slot % 2) + 1;
     legs.push({
       credits: input.fallbackCreditsPerSemester,
       levelIndex,
@@ -104,7 +143,17 @@ export interface FlightInput {
   currentPoints: number;
   currentCredits: number;
   currentCgpa: number | null;
+  /** The CONFIRMED level — what the numbers are true through. */
   currentLevelIndex: number;
+  /** The confirmed semester (fallback legs start from the right half-year). */
+  currentSemesterIndex?: number;
+  /**
+   * The row heading for the "Now" point, built by `nowPositionText`. The graph
+   * tooltip, the on-screen table and the printed sheet all print this string, so
+   * the level it names cannot drift between them the way two hand-written
+   * versions once did.
+   */
+  nowDetail?: string;
   /** Remaining curriculum slots (ordered) — empty/credits-less ⇒ fallback. */
   remainingSlots: SemesterSlot[];
   /** Assumed steady GPA for the PROJECTED path over future semesters. */
@@ -151,13 +200,21 @@ export function buildFlightPath(
   const projectedNow = input.currentCgpa;
   // The "Now" point is the CONFIRMED position (last released results). For a
   // mid-semester student that is the previous semester — the first plotted leg
-  // is then the semester they are finishing / whose results are pending.
+  // is then the semester they are finishing / whose results are pending, and
+  // `isActedOn` marks it so a table can show it as its own milestone.
+  const actedOnIndex = input.semesterRole && input.semesterRole !== 'next-semester' ? 0 : -1;
+  // The wording is supplied by the caller (semesterModel.nowPositionText) so the
+  // screen, the graph tooltip and the printed sheet quote ONE sentence. The
+  // fallbacks name the level they are true THROUGH, never the level the student
+  // merely typed, because this string used to claim "Confirmed through Level 300"
+  // beside a credit count that only reached Level 200.
   const nowDetail =
-    input.semesterRole === 'upon-release'
+    input.nowDetail ??
+    (input.semesterRole === 'upon-release'
       ? `Confirmed · Level ${input.currentLevelIndex * 100} (semester written, results pending)`
       : input.semesterRole === 'finish-current'
         ? `Confirmed through Level ${input.currentLevelIndex * 100} — finishing this semester next`
-        : `Current position · Level ${input.currentLevelIndex * 100}`;
+        : `Current position · Level ${input.currentLevelIndex * 100}`);
   // Required cumulative line starts at current CGPA at "Now" (nothing yet to
   // average in) — its slope is governed by requiredFutureGpa.
   milestones.push({
@@ -171,6 +228,7 @@ export function buildFlightPath(
     requiredCgpa: projectedNow,
     isLevelEnd: false,
     isGraduation: false,
+    isActedOn: false,
   });
 
   // Walk each future leg, accumulating the projected (assumed GPA) path and
@@ -213,7 +271,13 @@ export function buildFlightPath(
 
     milestones.push({
       kind: isLast ? 'graduation' : isLevelEnd ? 'level-end' : 'semester',
-      label: isLast ? 'Grad' : isLevelEnd ? shortLevel(leg.levelIndex) : `S${leg.semesterIndex}`,
+      label: isLast
+        ? 'Grad'
+        : isLevelEnd
+          ? shortLevel(leg.levelIndex)
+          : idx === actedOnIndex
+            ? `${shortLevel(leg.levelIndex)} S${leg.semesterIndex}`
+            : `S${leg.semesterIndex}`,
       detail,
       levelIndex: leg.levelIndex,
       semesterIndex: leg.semesterIndex,
@@ -222,6 +286,7 @@ export function buildFlightPath(
       requiredCgpa,
       isLevelEnd,
       isGraduation: isLast,
+      isActedOn: idx === actedOnIndex,
     });
   });
 

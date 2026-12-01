@@ -33,6 +33,15 @@ export interface MilestoneStage {
   levelIndex: number;
   isLevelEnd: boolean;
   isGraduation: boolean;
+  /**
+   * The semester the student is ACTUALLY in / just wrote — the first leg when
+   * the standing is 'just started' or 'not released'. It is not a level end, so
+   * a table that shows only level ends drops it, and the stage list then jumps
+   * from the confirmed position straight to the END of the level the student
+   * just entered: the credits of both semesters land on a row labelled
+   * "Semester 2", and the one semester they are working on appears nowhere.
+   */
+  isActedOn: boolean;
   cumulativeCredits: number;
   /** Remaining credits AFTER this stage. */
   creditsRemainingAfter: number;
@@ -43,7 +52,14 @@ export interface MilestoneStage {
    * each scenario (null when no credits remain).
    */
   requiredGpaAfter: Record<ScenarioId, number | null>;
-  /** Best achievable CGPA from this stage forward (same for all scenarios). */
+  /**
+   * The best CGPA the student can be STANDING AT when this stage closes —
+   * top grades in every course up to and including it. NOT "the best final CGPA
+   * from here" (that is constant while the student keeps earning top grades, and
+   * is what the Graduation row shows); the earlier wording promised the second
+   * and printed the first, so a 3.45 mid-programme row read as a ceiling that
+   * mysteriously rose to 3.74 later.
+   */
   maxPossibleCgpa: number;
   /** Reachability of the target from after this stage per scenario. */
   reachable: Record<ScenarioId, boolean>;
@@ -81,7 +97,14 @@ export interface MilestoneInput {
   currentPoints: number;
   currentCredits: number;
   currentCgpa: number | null;
+  /** The CONFIRMED level — the level the numbers are true through. */
   currentLevelIndex: number;
+  /** The confirmed semester, so a mid-year student's fallback legs start in
+   *  the right half of the level (see buildFlightLegs). */
+  currentSemesterIndex?: number;
+  /** How the selected semester is being acted on; the FIRST leg is that
+   *  semester for 'finish-current' / 'upon-release', and it must be shown. */
+  semesterRole?: 'finish-current' | 'upon-release' | 'next-semester';
   remainingSlots: import('../services/structureService').SemesterSlot[];
   targetCgpa: number;
   /** Future GPA the student wants to test (the affordable-drop value). */
@@ -164,6 +187,11 @@ export function analyzeMilestones(
     },
   };
 
+  const role = input.semesterRole ?? 'next-semester';
+  // The semester being acted on is leg 0 whenever the student is mid-level
+  // (finishing it) or has just written it (awaiting release).
+  const actedOnIndex = role === 'next-semester' ? -1 : 0;
+
   // Walk the legs, accumulating each scenario independently.
   const cumCredits: Record<ScenarioId, number> = {
     best: input.currentCredits,
@@ -224,14 +252,26 @@ export function analyzeMilestones(
     // Maximum possible CGPA from here (best case forward) = the best scenario.
     const maxPossibleCgpa = projected.best;
 
+    const isActedOn = idx === actedOnIndex;
     stages.push({
-      label: isLast ? 'Graduation' : isLevelEnd ? `L${leg.levelIndex * 100}` : `S${leg.semesterIndex}`,
+      label: isLast
+        ? 'Graduation'
+        : isLevelEnd
+          ? `L${leg.levelIndex * 100}`
+          : isActedOn
+            ? `L${leg.levelIndex * 100} S${leg.semesterIndex}`
+            : `S${leg.semesterIndex}`,
       detail: isLast
         ? `Graduation · end of Level ${leg.levelIndex * 100}`
-        : leg.label,
+        : isActedOn
+          ? role === 'upon-release'
+            ? `Results for Level ${leg.levelIndex * 100} — Semester ${leg.semesterIndex}`
+            : `Finish Level ${leg.levelIndex * 100} — Semester ${leg.semesterIndex}`
+          : leg.label,
       levelIndex: leg.levelIndex,
       isLevelEnd,
       isGraduation: isLast,
+      isActedOn,
       cumulativeCredits,
       creditsRemainingAfter: remainingAfter,
       projected,

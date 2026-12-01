@@ -77,7 +77,7 @@ export const IDEA_TIPS: IdeaTip[] = [
   { key: 'table.ms.projected', page: 'Milestones · Stages', subject: 'Projected CGPA', text: 'Your CGPA there if you keep the steady planned average.' },
   { key: 'table.ms.scenario', page: 'Milestones · Stages', subject: 'Your scenario', text: 'Your CGPA there with the average you set yourself.' },
   { key: 'table.ms.target', page: 'Milestones · Stages', subject: 'Target', text: 'The CGPA you are aiming to finish with.' },
-  { key: 'table.ms.max', page: 'Milestones · Stages', subject: 'Max possible', text: 'The highest CGPA still reachable from that stage — top grades in everything left.' },
+  { key: 'table.ms.max', page: 'Milestones · Stages', subject: 'Max possible by then', text: 'The highest CGPA you could be standing at when that stage closes, if every course up to it earned the top grade. It is not a ceiling for your final CGPA — the Graduation row shows that.' },
   { key: 'table.ms.credits', page: 'Milestones · Stages', subject: 'Credits left', text: 'Credits still to come after that stage.' },
   { key: 'table.ns.course', page: 'Finish this semester · Courses', subject: 'Course', text: 'The courses in this semester.' },
   { key: 'table.ns.credits', page: 'Finish this semester · Courses', subject: 'Credits', text: 'How many credits the course carries.' },

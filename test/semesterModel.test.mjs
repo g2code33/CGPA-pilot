@@ -275,3 +275,85 @@ test('GPA-HISTORY just started: role becomes finish-current, confirmed position 
   assert.equal(m.confirmedCredits, sumThrough(3, 1)); // 97
   assert.equal(m.confirmedCredits + m.remainingCredits, TOTAL);
 });
+
+// ── ONE label, ONE source: the "Now" sentence ──────────────────────────────
+// "Where the student is" and "what is confirmed" are two different semesters for
+// a mid-level student. Both views used to compose the sentence themselves: the
+// Milestones table labelled its Now row with the CONFIRMED level (a student who
+// had just entered Level 300 read "Now · Level 200") while Flight Path labelled
+// the same moment with the SELECTED level inside a "confirmed through" phrase
+// ("Confirmed through Level 300" beside a credit count that stopped at Level 200,
+// which then looked like a second Level 300 milestone). Both facts now come from
+// nowPositionText, so a screen cannot quote the wrong half again.
+test('position: the semester acted on is named in the heading, the confirmed one in the qualifier', () => {
+  const m = sm.resolveSemesterModel({
+    mode: 'current',
+    standing: 'justStarted',
+    levelIndex: 3,
+    semesterIndex: 1,
+    curriculum: curriculum(),
+  });
+  const p = sm.nowPositionText(m);
+  assert.equal(p.stage, 'Now · Level 300 · Semester 1');
+  assert.equal(p.note, 'confirmed through Level 200 · Semester 2 — you are finishing this semester');
+  assert.equal(p.acting, 'Level 300 · Semester 1');
+  assert.equal(p.confirmed, 'Level 200 · Semester 2');
+  // The number of the sentence is the CONFIRMED semester: 79 credits can only be
+  // true through Level 200, so the confirmed half must never name Level 300.
+  assert.doesNotMatch(p.note, /confirmed through Level 300/);
+  assert.ok(p.detail.includes('Level 300 · Semester 1') && p.detail.includes('Level 200 · Semester 2'));
+});
+
+test('position: awaiting release is said as awaiting release', () => {
+  const m = sm.resolveSemesterModel({
+    mode: 'current',
+    standing: 'notReleased',
+    levelIndex: 3,
+    semesterIndex: 2,
+    curriculum: curriculum(),
+  });
+  assert.equal(m.role, 'upon-release');
+  assert.equal(
+    sm.nowPositionText(m).note,
+    'confirmed through Level 300 · Semester 1 — you have written this semester and its results await release'
+  );
+});
+
+test('position: a released student is not told the same semester twice', () => {
+  const m = sm.resolveSemesterModel({
+    mode: 'current',
+    standing: 'released',
+    levelIndex: 3,
+    semesterIndex: 2,
+    curriculum: curriculum(),
+  });
+  const p = sm.nowPositionText(m);
+  assert.equal(p.stage, 'Now · Level 300 · Semester 2');
+  assert.equal(p.detail, 'Now · Level 300 · Semester 2 (all results through here are released)');
+});
+
+// The bundled seed curriculum is a 0-credit draft, so an offline or first-run app
+// has NO published curriculum: previousSlot() finds nothing to step back to, and
+// the "confirmed" position is only what the student typed. Nothing in that state
+// may claim a confirmation, and no surface may crash on the missing labels.
+test('position: with no published curriculum the entry is never called confirmed', () => {
+  const m = sm.resolveSemesterModel({
+    mode: 'current',
+    standing: 'justStarted',
+    levelIndex: 3,
+    semesterIndex: 1,
+    curriculum: undefined,
+  });
+  assert.equal(m.confirmedIsExact, false);
+  assert.equal(m.confirmedCredits, 0);
+  const p = sm.nowPositionText(m);
+  assert.equal(p.stage, 'Now · Level 300 · Semester 1');
+  assert.match(p.note, /not yet confirmed against a published curriculum/);
+  assert.doesNotMatch(p.note, /confirmed through/);
+});
+
+test('slotLabel falls back to level arithmetic when the curriculum has no labels', () => {
+  const bare = { ...curriculum(), levels: curriculum().levels.map((l) => ({ ...l, label: '', semesters: l.semesters.map((s) => ({ ...s, label: '' })) })) };
+  assert.equal(sm.slotLabel(bare, 2, 2), 'Level 200 · Semester 2');
+  assert.equal(sm.slotLabel(undefined, 4, 1), 'Level 400 · Semester 1');
+});

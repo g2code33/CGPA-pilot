@@ -85,6 +85,8 @@ export function Milestones() {
           currentCredits: record.creditHours,
           currentCgpa: record.cgpa,
           currentLevelIndex: currentLevel,
+          currentSemesterIndex: d.confirmedPosition.semesterIndex,
+          semesterRole: d.semesterRole,
           remainingSlots,
           targetCgpa: target,
           userGpa: clamp(userGpa, 0, d.maxPoints),
@@ -95,7 +97,8 @@ export function Milestones() {
         classification
       ),
     [
-      record.points, record.creditHours, record.cgpa, currentLevel, remainingSlots,
+      record.points, record.creditHours, record.cgpa, currentLevel,
+      d.confirmedPosition.semesterIndex, d.semesterRole, remainingSlots,
       target, userGpa, fallbackCredits, fallbackSemesters, d.maxPoints, grading, classification,
     ]
   );
@@ -296,20 +299,16 @@ export function Milestones() {
                   <Th label="Projected CGPA" tip={ideaTip('table.ms.projected')} right />
                   <Th label="Your scenario" tip={ideaTip('table.ms.scenario')} right />
                   <Th label="Target" tip={ideaTip('table.ms.target')} right />
-                  <Th label="Max possible" tip={ideaTip('table.ms.max')} right />
+                  <Th label="Max possible by then" tip={ideaTip('table.ms.max')} right />
                   <Th label="Credits left" tip={ideaTip('table.ms.credits')} right />
                 </tr>
               </thead>
               <tbody>
                 <tr className={`${tableStyles.row} bg-slate-100/60 hover:bg-slate-100`}>
                   <td className={`${tableStyles.cell} font-bold text-slate-700`}>
-                    📍 Now · Level {currentLevel * 100}
+                    📍 {d.position.stage}
                     <span className="block text-[10px] font-semibold text-slate-400">
-                      {d.semesterRole === 'finish-current'
-                        ? 'confirmed position — the next milestone is finishing this semester'
-                        : d.semesterRole === 'upon-release'
-                          ? 'confirmed position — results pending on release'
-                          : 'current position'}
+                      {d.position.note}
                     </span>
                   </td>
                   <td className={`${tableStyles.cell} text-right text-slate-300`}>—</td>
@@ -319,7 +318,9 @@ export function Milestones() {
                   <td className={`${tableStyles.cell} text-right text-slate-300`}>—</td>
                   <td className={`${tableStyles.cell} text-right tabular-nums text-slate-500`}>{stages.length ? totalFutureCredits : '—'}</td>
                 </tr>
-                {stages.filter((s) => s.isLevelEnd || s.isGraduation).map((s, i) => (
+                {stages
+                  .filter((s) => s.isLevelEnd || s.isGraduation || s.isActedOn)
+                  .map((s, i) => (
                   <tr key={i} className={tableStyles.row}>
                     <td className={`${tableStyles.cell} font-bold text-slate-700`}>
                       {s.isGraduation ? '🎓 ' : '🏁 '}{s.detail}
@@ -343,7 +344,7 @@ export function Milestones() {
             </table>
           </div>
           <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
-            Projected CGPA uses each scenario’s steady future GPA credit-weighted; “required GPA” is the average still needed after that stage; max possible is the configured top grade from here. These are planning scenarios — not guaranteed outcomes, and no real-world grade data is assumed.
+            Projected CGPA uses each scenario’s steady future GPA credit-weighted; “required GPA” is the average still needed after that stage; “max possible by then” is the CGPA you would hold at that moment if every course up to it earned the top grade (the Graduation row’s value is your final ceiling). These are planning scenarios — not guaranteed outcomes, and no real-world grade data is assumed.
           </p>
         </Card>
         </div>

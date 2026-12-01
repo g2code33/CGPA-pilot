@@ -556,3 +556,19 @@ test('UCC degree classification boundaries are exact', () => {
     assert.equal(classification.classifyCgpa(cgpa, uccClassification)?.label, label, `CGPA ${cgpa}`);
   }
 });
+
+// ── Only one engine may exist ─────────────────────────────────────────────
+// A second, dead `cgpaCalculationService.ts` lived in this folder for a long
+// time: nothing imported it, but its `confirmedRecord` re-averaged semester
+// history — precisely the thing the engine above forbids — and it ignored the
+// pending semantics entirely. Code like that is not "unused", it is a loaded
+// gun pointed at every future screen that finds it by searching for "cgpa".
+// It is deleted; this test is what stops it coming back under the same name.
+test('no second CGPA engine exists beside coreCgpaService', async () => {
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../src/services/', import.meta.url);
+  const rivals = readdirSync(dir).filter(
+    (f) => /cgpaCalculation|gpaCalculation|calculationService/i.test(f)
+  );
+  assert.deepEqual(rivals, [], `CGPA math lives in coreCgpaService.ts only — found: ${rivals.join(', ')}`);
+});

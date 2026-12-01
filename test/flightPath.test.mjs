@@ -176,3 +176,105 @@ test('structure with zero-credit slots falls back to flat credits but keeps labe
   assert.equal(m.fallback, true);
   assert.equal(m.graduation.cumulativeCredits, 48); // 30 + 18
 });
+
+// ── The semester being acted on is a milestone, not an invisible gap ───────
+// A student confirmed through Level 200 · Semester 2 who has just entered Level
+// 300 · Semester 1 has BOTH facts to see: where they stand and the semester
+// they are finishing. The table used to keep only level ends, so Level 300's
+// Semester 1 leg appeared nowhere while its credits were already inside the
+// "Level 300 · Semester 2" row — the two semesters of a level on one row that
+// names the other one. `isActedOn` is what lets a view show it.
+test('acted-on semester: the first leg carries isActedOn when the student is mid-level', () => {
+  const finishing = flight.buildFlightPath(
+    {
+      currentPoints: 3.2 * 79,
+      currentCredits: 79,
+      currentCgpa: 3.2,
+      currentLevelIndex: 2,
+      currentSemesterIndex: 2,
+      semesterRole: 'finish-current',
+      remainingSlots: [
+        { levelIndex: 3, levelLabel: 'Level 300', semesterIndex: 1, label: 'L300 S1', credits: 17, courseCount: 5 },
+        { levelIndex: 3, levelLabel: 'Level 300', semesterIndex: 2, label: 'L300 S2', credits: 17, courseCount: 5 },
+      ],
+      assumedFutureGpa: 3.2,
+      targetCgpa: 3.6,
+      fallbackCreditsPerSemester: 18,
+      fallbackSemesterCount: 6,
+    },
+    grading,
+    classification
+  );
+  const legs = finishing.milestones.filter((m) => m.kind !== 'current');
+  assert.equal(legs[0].isActedOn, true, 'the semester the student is finishing must be flagged');
+  assert.equal(legs[0].isLevelEnd, false);
+  assert.match(legs[0].detail, /Finish Level 300 — Semester 1/);
+  // Its credits are its own, and the level end adds ONLY the second semester —
+  // so the two rows together still equal the level.
+  assert.equal(legs[0].cumulativeCredits, 79 + 17);
+  assert.equal(legs[1].cumulativeCredits, 79 + 34);
+  assert.equal(legs.filter((m) => m.isActedOn).length, 1, 'exactly one acted-on leg');
+});
+
+test('acted-on semester: a released student has no acted-on leg', () => {
+  const m = build({});
+  assert.equal(m.milestones.filter((x) => x.isActedOn).length, 0);
+});
+
+test('nowDetail: the caller\'s position sentence is quoted verbatim', () => {
+  const m = flight.buildFlightPath(
+    {
+      currentPoints: 252.8,
+      currentCredits: 79,
+      currentCgpa: 3.2,
+      currentLevelIndex: 2,
+      remainingSlots,
+      assumedFutureGpa: 3.2,
+      targetCgpa: 3.6,
+      fallbackCreditsPerSemester: 18,
+      fallbackSemesterCount: 6,
+      nowDetail: 'Now · Level 300 · Semester 1 — confirmed through Level 200 · Semester 2',
+    },
+    grading,
+    classification
+  );
+  assert.equal(m.milestones[0].kind, 'current');
+  assert.equal(m.milestones[0].detail, 'Now · Level 300 · Semester 1 — confirmed through Level 200 · Semester 2');
+});
+
+// ── Fallback legs without a published curriculum ──────────────────────────
+// With no structure to walk, the plan invents 6 semesters of 18 credits. Those
+// legs used to always start at Semester 1 of the NEXT level, which silently
+// deleted a half-year from a student confirmed in the middle of a level: their
+// remaining credit total came out one semester (18 credits) short, and every
+// "required GPA" derived from it was wrong.
+function fallbackFirstLeg(over) {
+  const m = flight.buildFlightPath(
+    {
+      currentPoints: 100,
+      currentCredits: 50,
+      currentCgpa: 2.0,
+      currentLevelIndex: 3,
+      remainingSlots: [],
+      assumedFutureGpa: 3.0,
+      targetCgpa: 3.6,
+      fallbackCreditsPerSemester: 18,
+      fallbackSemesterCount: 6,
+      ...over,
+    },
+    grading,
+    classification
+  );
+  return m.milestones
+    .filter((x) => x.kind !== 'current')
+    .map((x) => `L${x.levelIndex}S${x.semesterIndex}`)
+    .join(' ');
+}
+
+test('fallback legs start after the CONFIRMED semester, whichever half-year it was', () => {
+  assert.equal(fallbackFirstLeg({ currentSemesterIndex: 1 }), 'L3S2 L4S1 L4S2 L5S1 L5S2 L6S1');
+  assert.equal(fallbackFirstLeg({ currentSemesterIndex: 2 }), 'L4S1 L4S2 L5S1 L5S2 L6S1 L6S2');
+  // No semester supplied (callers that only know the level) keeps the old,
+  // conservative "whole next level" reading.
+  assert.equal(fallbackFirstLeg({}), 'L4S1 L4S2 L5S1 L5S2 L6S1 L6S2');
+});

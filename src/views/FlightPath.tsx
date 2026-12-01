@@ -110,9 +110,14 @@ export function FlightPathView() {
   const target = state.targetCgpa ?? 3.6;
   // Current level: explicit in current mode; in history mode infer from the
   // number of semesters entered (two semesters per level).
+  // The CONFIRMED level, exactly as the Milestones tool and the print file name
+  // take it. This view used to use `state.baseline.levelIndex` here while naming
+  // the row "Confirmed through Level N" — which announced the student's brand new
+  // (entirely unconfirmed) level as confirmed, and made Level 300 look like two
+  // milestones when the real Level 300 milestone followed it.
   const currentLevel =
     state.mode === 'current'
-      ? state.baseline.levelIndex
+      ? d.confirmedPosition.levelIndex
       : Math.max(1, Math.ceil(state.semesters.length / 2));
 
   // Remaining slots: curriculum-driven, starting just after the student's
@@ -137,6 +142,8 @@ export function FlightPathView() {
           currentCredits: record.creditHours,
           currentCgpa: record.cgpa,
           currentLevelIndex: currentLevel,
+          currentSemesterIndex: d.confirmedPosition.semesterIndex,
+          nowDetail: d.position.detail,
           remainingSlots,
           assumedFutureGpa: assumedGpa ?? record.cgpa ?? target,
           targetCgpa: target,
@@ -152,6 +159,8 @@ export function FlightPathView() {
       record.creditHours,
       record.cgpa,
       currentLevel,
+      d.confirmedPosition.semesterIndex,
+      d.position.detail,
       remainingSlots,
       assumedGpa,
       target,
@@ -381,8 +390,16 @@ export function FlightPathView() {
       <Card className="print-sheet">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-slate-800">
-            Flight path · {d.programme?.shortName ?? 'Programme'} · Level{' '}
-            {model.currentLevel * 100} → Graduation
+            Flight path · {d.programme?.shortName ?? 'Programme'} · from{' '}
+            {d.position.confirmedIsExact
+              ? `${d.position.confirmed} (confirmed)`
+              : `Level ${model.currentLevel * 100}`}{' '}
+            → Graduation
+            {d.position.confirmedIsExact && d.semesterRole !== 'next-semester' ? (
+              <span className="ml-1 text-[11px] font-semibold text-slate-500">
+                · you are in {d.position.acting}
+              </span>
+            ) : null}
           </h3>
         </div>
 
@@ -709,7 +726,7 @@ export function FlightPathView() {
               </thead>
               <tbody>
                 {milestones
-                  .filter((m) => m.kind === 'current' || m.isLevelEnd)
+                  .filter((m) => m.kind === 'current' || m.isLevelEnd || m.isActedOn)
                   .map((m, i) => {
                     const cls = classifyCgpa(m.projectedCgpa, classification);
                     return (
