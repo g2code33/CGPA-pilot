@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { StoreProvider } from './state/store';
 import { InstitutionProvider } from './state/institutionSelection';
 import { ErrorBoundary } from './ErrorBoundary';
+import { clearChunkReloadGuard } from './ErrorBoundary';
 import { AppDialogProvider } from './components/appDialog';
 import App from './App';
 import {
@@ -98,6 +99,11 @@ async function main() {
   // Deferred re-check after load + on "online": keeps the local store current
   // and offers an explicit "reload to apply" when a new version arrives
   // mid-session (never an automatic reload while the student is working).
+  // The app mounted, so this boot's modules loaded fine: release the single
+  // automatic reload the error screen keeps in reserve, so a LATER deploy can
+  // still self-heal this tab instead of being blocked by an old guard flag.
+  clearChunkReloadGuard();
+
   startBackgroundConfigSync();
 
   // When a newer published config LANDS while this session holds NO student

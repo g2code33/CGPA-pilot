@@ -177,6 +177,29 @@ export function FlightPathView() {
   const grad = model.graduation;
   const gradClass = grad ? classifyCgpa(grad.projectedCgpa, classification) : null;
 
+  const classLines = classification.bands
+    .filter((b) => b.minCgpa > 0)
+    .map((b) => ({
+      label: b.label.replace(/\s*\(.*\)/, '').split(' ')[0],
+      min: b.minCgpa,
+      tone: TONE_COLOR[b.tone] ?? '#94a3b8',
+    }));
+
+  // The axis spans what this journey actually draws: projections, the required
+  // line, the target, the class thresholds and the confirmed CGPA. Including the
+  // reference lines here is what keeps them from being cropped once the domain
+  // tightens — a clipped classification band is worse than an airy axis.
+  const dom = niceChartDomain(
+    [
+      record.cgpa,
+      target,
+      ...milestones.flatMap((m) => [m.projectedCgpa, m.requiredCgpa]),
+      ...classLines.map((c) => c.min),
+      maxPoints,
+    ],
+    { floor: 0, ceiling: maxPoints, padRatio: 0.16 }
+  );
+
   // ── Graph geometry ────────────────────────────────────────────────────
   const n = milestones.length;
   const xFor = (i: number) =>
@@ -218,29 +241,6 @@ export function FlightPathView() {
     }
     return out;
   })();
-  const classLines = classification.bands
-    .filter((b) => b.minCgpa > 0)
-    .map((b) => ({
-      label: b.label.replace(/\s*\(.*\)/, '').split(' ')[0],
-      min: b.minCgpa,
-      tone: TONE_COLOR[b.tone] ?? '#94a3b8',
-    }));
-
-  // The axis spans what this journey actually draws: projections, the required
-  // line, the target, the class thresholds and the confirmed CGPA. Including the
-  // reference lines here is what keeps them from being cropped once the domain
-  // tightens — a clipped classification band is worse than an airy axis.
-  const dom = niceChartDomain(
-    [
-      record.cgpa,
-      target,
-      ...milestones.flatMap((m) => [m.projectedCgpa, m.requiredCgpa]),
-      ...classLines.map((c) => c.min),
-      maxPoints,
-    ],
-    { floor: 0, ceiling: maxPoints, padRatio: 0.16 }
-  );
-
   const gridTicks = dom.ticks;
 
   // Nearest-milestone hover for inspecting values.
