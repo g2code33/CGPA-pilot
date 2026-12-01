@@ -359,7 +359,9 @@ export async function streamAiMessage(input: AiSendInput, h: AiStreamHandlers): 
   if (status.direct) {
     const direct = status.direct;
     try {
-      const withContext = context?.hasAnyData ? `${input.directSystemPrompt ?? ''}\n\n${JSON.stringify(context)}` : input.directSystemPrompt ?? '';
+      const withContext = context?.hasAnyData
+      ? `${input.directSystemPrompt ?? ''}\n\n${context.dossierText ?? JSON.stringify(context)}`
+      : input.directSystemPrompt ?? '';
       res =
         direct.type === 'anthropic'
           ? await fetch(aiChatEndpoint(direct.baseUrl, 'anthropic'), {
@@ -495,7 +497,9 @@ async function directCall(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), DIRECT_TIMEOUT_MS);
   try {
-    const withContext = context?.hasAnyData ? `${system}\n\n${JSON.stringify(context)}` : system;
+    const withContext = context?.hasAnyData
+    ? `${system}\n\n${context.dossierText ?? JSON.stringify(context)}`
+    : system;
     if (direct.type === 'anthropic') {
       const res = await fetch(aiChatEndpoint(direct.baseUrl, 'anthropic'), {
         method: 'POST',

@@ -280,7 +280,12 @@ export const DEFAULT_AI_SYSTEM_PROMPT =
   'provided it holds the student’s CURRENT live data from the app tools ' +
   '(results, semesters, target, planned credits) — use it to answer about ' +
   'their actual position, and prefer its numbers over anything else. Never ' +
-  'invent grades or results that are not in the context. When the context is ' +
+  'invent grades or results that are not in the context. When a STUDENT DOSSIER ' +
+  'block is present, its figures are the app’s own computed results: use them ' +
+  'exactly as written and never do your own arithmetic, re-check, or ' +
+  'self-correction on screen — for a “what if” question, read the matching ' +
+  'WHAT-IF LADDER row instead of projecting your own; if a number is not in the ' +
+  'dossier, say which tool holds it. Never soften the dossier’s verdict. When the context is ' +
   'empty or missing, say what they should fill in (My results, Target, Next ' +
   'Semester) so you can answer with their real numbers. You are a planning ' +
   'aid, not an academic record or an official university source.';
@@ -295,9 +300,11 @@ export function defaultAiSettings(): AiSettings {
     enabled: false,
     label: DEFAULT_AI_LABEL,
     notice:
-      'When you ask the AI a question, your current tool data (results, ' +
-      'semesters, target) is sent to the AI provider configured by your ' +
-      'administrator, only for that question. It is not stored by the app.',
+      'When you ask the AI a question, your current tool data — your CGPA, the ' +
+      'courses and grades you entered, your target, and the plan this app ' +
+      'computed for the credits you still have — is sent to the AI provider ' +
+      'configured by your administrator, only for that question. It is not ' +
+      'stored by the app.',
     systemPrompt: DEFAULT_AI_SYSTEM_PROMPT,
     temperature: 0.4,
     maxTokens: 700,
@@ -749,6 +756,14 @@ export interface AiStudentContext {
     cgpa: number | null;
     status: 'complete' | 'missing' | 'current';
   }[];
+  /**
+   * The engine's full dossier, pre-rendered as text (see services/aiDossier):
+   * the arithmetic the app already did, the whole programme with course NAMES,
+   * and the rules that stop the model from re-deriving any of it. When present
+   * the Worker uses it INSTEAD of re-implementing the formatting, so the
+   * offline (direct) path and the hosted path tell the model the same thing.
+   */
+  dossierText?: string | null;
 }
 
 /** Public view of the settings — what students may ever see. */

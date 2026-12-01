@@ -4,6 +4,7 @@ import { useDerived } from '../state/derived';
 import { resolveContext } from '../config/context';
 import { getAiStatusShared, streamAiMessage } from '../services/aiChat';
 import { buildAiContext, hasAnyStudentData } from '../services/aiContext';
+import { aiDossierText } from '../services/aiDossier';
 import {
   loadAiHistory,
   appendMessage,
@@ -151,7 +152,23 @@ export function AiAssistant({
       })(),
       // History mode: pass the Level 100 → now journey so the assistant can
       // talk about the whole progress (and the completeness rule).
-      d.historyJourney
+      d.historyJourney,
+      // The engine's own dossier: verdict arithmetic, next-semester mission,
+      // the whole programme with course names, and the rule that the model must
+      // not re-derive any of it. Built from the SAME models the screens render,
+      // so the assistant can never disagree with the app behind it.
+      aiDossierText({
+        dashboard: d.dashboard,
+        state,
+        record: d.record,
+        grading: d.grading,
+        curriculum: d.curriculum,
+        progress: d.progress,
+        remainingCredits: d.remainingCredits,
+        maxPoints: d.maxPoints,
+        positionLine: d.position?.detail,
+        institutionLine: d.institutionLabel,
+      }) || null
     );
 
     const ctrl = new AbortController();
@@ -357,11 +374,13 @@ export function AiAssistant({
               <p className="text-sm font-black text-slate-700">Ask anything about your academics</p>
               <p className="max-w-[280px] text-[11px] leading-relaxed text-slate-500">
                 {hasData
-                  ? '“How do I get to first class?” · “Show me my semester-by-semester GPAs” · “Which courses dragged my CGPA down?”'
+                  ? '“What GPA do I need next semester?” · “Can I still reach First Class?” · “Which courses do I still have left?” · “Which grade is costing me the most?”'
                   : '“How is CGPA calculated?” · “What GPA do I need for a second class upper?”'}
               </p>
               <p className="mt-1 text-[10px] font-semibold text-slate-400">
-                🕘 Your chats are kept on this device — open history to revisit them.
+                🕘 Your chats stay on this device. The assistant is reading your live record —
+                every course, grade and the plan for the credits you still have.
+                <span className="block font-normal">Ask about a course by its name or code.</span>
               </p>
             </div>
           )}

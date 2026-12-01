@@ -314,6 +314,10 @@ export function useDerived() {
       curriculumPublished: !!curriculum && curriculum.status === 'published',
       slots,
       totalProgrammeCredits: totalProgrammeCredits(curriculum),
+      /** Credits still ahead of the student (curriculum load, or the typed
+       *  programme total minus what is confirmed). Exposed because the AI
+       *  dossier must quote the SAME number the verdict was computed over. */
+      remainingCredits,
       progress,
       // ── Semantic semester model (single source of truth) ──────────────
       standing,

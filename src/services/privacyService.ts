@@ -39,9 +39,10 @@ export const PRIVACY_OFFLINE_NOTE =
  */
 export const PRIVACY_AI_NOTE =
   'If your administrator has enabled the AI assistant, then ONLY when you ' +
-  'actively send a question, your current tool data (results, semesters, ' +
-  'target and planned credits) is sent to the AI provider they configured, ' +
-  'for that question. It is not stored by the app, not included in anything ' +
+  'actively send a question, your current tool data — your CGPA, the courses ' +
+  'and grades you entered, your target and planned credits, and the plan this ' +
+  'app computed for the credits you still have — is sent to the AI provider ' +
+  'they configured, for that question. It is not stored by the app, not included in anything ' +
   'you do not ask, and it is never used for the local calculations. When the ' +
   'assistant is off, or you never ask it, nothing about you is ever sent.';
 

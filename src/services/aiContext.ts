@@ -64,7 +64,8 @@ export function buildAiContext(
   record: AiRecord,
   classification: string | null,
   institution: AiInstitution,
-  journey?: HistoryJourney | null
+  journey?: HistoryJourney | null,
+  dossierText?: string | null
 ): AiStudentContext {
   const hasAnyData = hasAnyStudentData(state);
 
@@ -133,5 +134,7 @@ export function buildAiContext(
             status: l.status,
           }))
         : undefined,
+    // Rendered by services/aiDossier from the same services the screens use.
+    dossierText: dossierText ?? null,
   };
 }

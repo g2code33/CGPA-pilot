@@ -362,7 +362,11 @@ export function formatAiContext(ctx: AiStudentContext): string {
   lines.push(
     'You may reference or reproduce the tables above in your answer (Markdown tables are rendered for the student).'
   );
-  return `STUDENT CONTEXT (live data from the student's tools):\n${lines.join('\n')}`;
+  const block = `STUDENT CONTEXT (live data from the student's tools):\n${lines.join('\n')}`;
+  // The client ships the engine's own dossier (services/aiDossier) — verdict,
+  // programme map, no-arithmetic rules. It leads; this block stays for the
+  // per-course tables and the history-completeness warning.
+  return ctx.dossierText ? `${ctx.dossierText}\n\n${block}` : block;
 }
 
 // ── Chat execution ────────────────────────────────────────────────────────
