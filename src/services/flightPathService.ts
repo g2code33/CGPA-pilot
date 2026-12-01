@@ -213,7 +213,11 @@ export function buildFlightPath(
     (input.semesterRole === 'upon-release'
       ? `Confirmed · Level ${input.currentLevelIndex * 100} (semester written, results pending)`
       : input.semesterRole === 'finish-current'
-        ? `Confirmed through Level ${input.currentLevelIndex * 100} — finishing this semester next`
+        ? // The old fallback promised the student was "finishing" the very
+          // semester they had already written: not English, not a status. Say which
+          // level IS complete, that its results are out, and that the current
+          // semester is still being taken.
+          `Confirmed through Level ${input.currentLevelIndex * 100} (all results released) · your current semester is in progress`
         : `Current position · Level ${input.currentLevelIndex * 100}`);
   // Required cumulative line starts at current CGPA at "Now" (nothing yet to
   // average in) — its slope is governed by requiredFutureGpa.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAdmin } from './adminStore';
 import { appLogoImage, iconElement } from '../config/branding';
 import type { AppAppearance } from '../config/types';
@@ -80,6 +80,18 @@ export function AdminApp() {
   const { authed, catalog } = useAdmin();
   const [view, setView] = useState<View>({ name: 'overview' });
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  // The phone nav strip is a horizontal scroller; when a screen deep-links into
+  // another section (Curricula → editor, AI settings → monitor, Recycle bin),
+  // the active pill can be off-screen. Scroll it into view.
+  const navStripRef = useRef<HTMLDivElement | null>(null);
+  const activeNavRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const pill = activeNavRef.current;
+    const strip = navStripRef.current;
+    if (!pill || !strip) return;
+    const wantLeft = pill.offsetLeft - (strip.clientWidth - pill.clientWidth) / 2;
+    strip.scrollTo({ left: Math.max(0, wantLeft), behavior: 'smooth' });
+  }, [view.name]);
   const flashSave = (m: string) => {
     setSaveToast(m);
     window.setTimeout(() => setSaveToast(null), 5000);
@@ -88,7 +100,7 @@ export function AdminApp() {
   if (!authed) return <Login />;
 
   return (
-    <div className="mx-auto flex min-h-full max-w-5xl flex-col sm:flex-row">
+    <div className="admin-shell mx-auto flex min-h-full max-w-5xl flex-col sm:flex-row">
       {/* Sticky full-height sidebar: brand header + save actions stay in
           place while the main content scrolls (never scroll away). */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white p-4 sm:flex">
@@ -125,7 +137,10 @@ export function AdminApp() {
           </div>
         </header>
 
-        <main className="flex-1 px-4 pb-24 pt-4 sm:pb-10">
+        {/* The phone bar is TWO rows tall (Save & Publish strip + section strip)
+            plus the home-area inset — 6rem of padding used to bury the last card
+            of every admin screen behind it. */}
+        <main className="flex-1 px-4 pb-[calc(8.5rem_+_var(--safe-bottom))] pt-4 sm:pb-10">
           {view.name === 'overview' && <Overview onNavigate={(v) => setView({ name: v.name })} />}
           {view.name === 'universities' && <Universities />}
           {view.name === 'curricula' && (
@@ -162,21 +177,38 @@ export function AdminApp() {
           <div className="flex gap-2 border-b border-slate-200 p-2">
             <SaveButtons onToast={flashSave} compact />
           </div>
-          <div className="flex overflow-x-auto">
-            {NAV.map((n) => (
-              <button
-                key={n.id}
-                onClick={() => setView({ name: n.id } as View)}
-                className={`flex min-w-[70px] flex-1 flex-col items-center gap-0.5 px-2 py-2.5 text-[10px] font-bold ${
-                  view.name === n.id ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              >
-                <span className="text-lg">
-                  <NavIcon appearance={catalog.appearance} slot={n.slot} fallback={n.icon} />
-                </span>
-                {n.label}
-              </button>
-            ))}
+          {/* Fourteen sections cannot share 360px as equal flex slices: they
+              were squeezed to their minimum, the only "selected" cue was grey
+              text, and reaching the far end of the strip was a blind scroll.
+              On a phone the strip is now PILLs — fixed size, an obvious active
+              pill, and the current one scrolls itself into view when a screen
+              deep-links into another section. */}
+          <div
+            ref={navStripRef}
+            className="flex gap-1.5 overflow-x-auto px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {NAV.map((n) => {
+              const active = view.name === n.id;
+              return (
+                <button
+                  key={n.id}
+                  data-active={active || undefined}
+                  ref={active ? activeNavRef : undefined}
+                  onClick={() => setView({ name: n.id } as View)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-[11px] font-black transition active:scale-95 ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                  }`}
+                >
+                  <span className="grid h-5 w-5 place-items-center text-sm leading-none">
+                    <NavIcon appearance={catalog.appearance} slot={n.slot} fallback={n.icon} />
+                  </span>
+                  {n.label}
+                </button>
+              );
+            })}
           </div>
         </nav>
       </div>

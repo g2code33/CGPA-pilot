@@ -130,3 +130,28 @@ test('the insets are applied once per platform, not twice', () => {
   }
   assert.deepEqual(suspects, [], `a JS-side inset would be applied on top of the theme's:\n${suspects.join('\n')}`);
 });
+
+test('the admin phone nav is pills sized to their labels, not equal slices', () => {
+  // Fourteen sections shared 360px as `flex-1 min-w-[70px]` buttons: every label
+  // was clipped, the only "you are here" cue was grey text, and the strip scrolled
+  // blind. Pills are shrink-0 (never compressed), carry the active state as a
+  // filled pill, and the active one scrolls into view when a screen deep-links
+  // into another section (Curricula → editor, AI settings → monitor).
+  assert.doesNotMatch(admin, /min-w-\[70px\] flex-1/);
+  const strip = admin.slice(admin.indexOf('ref={navStripRef}'), admin.indexOf('const active = view.name === n.id'));
+  assert.match(strip, /overflow-x-auto/);
+  const pill = admin.slice(admin.indexOf('data-active={active || undefined}'), admin.indexOf('data-active={active || undefined}') + 900);
+  assert.match(pill, /shrink-0[^`]*whitespace-nowrap/);
+  assert.match(pill, /aria-current=\{active \? 'page'/);
+  assert.match(admin, /strip\.scrollTo\(\{ left: Math\.max\(0, wantLeft\)/);
+  assert.match(admin, /\}, \[view\.name\]\);/);
+});
+
+test('the admin content area is padded past BOTH rows of the phone bar', () => {
+  // The bar is two rows (Save & Publish strip + section pills) above the gesture
+  // inset. 6rem of bottom padding buried the last card of every admin screen —
+  // and a tall phone keyboard could leave it under the bar entirely.
+  const main = admin.slice(admin.indexOf('<main className='), admin.indexOf('<main className=') + 200);
+  assert.match(main, /pb-\[calc\(8\.5rem_\+_var\(--safe-bottom\)\)\]/);
+  assert.match(main, /sm:pb-10/);
+});

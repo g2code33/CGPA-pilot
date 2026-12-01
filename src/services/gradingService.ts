@@ -98,7 +98,9 @@ export function effectiveGrade(
   return null;
 }
 
-/** Grade points earned = credit hours × grade point; null if ungraded. */
+/** Quality points earned = credit hours × the grade's per-credit value; null if
+ * ungraded. (The table column "Quality points" is this product; "grade points"
+ * alone is ambiguous between it and the per-credit value.) */
 export function gradePointsForCourse(
   course: CourseEntry,
   system: GradingSystem

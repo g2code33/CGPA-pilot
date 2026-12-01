@@ -354,7 +354,12 @@ export function Dashboard({ onNavigate }: { onNavigate: (t: Tab) => void }) {
           )}
         />
         <Stat label="Pending" value={record.pendingCount} sub={`${record.pendingCreditHours} cr.`} />
-        <Stat label="Graded points" value={fmt1(record.points)} />
+        {/* Σ(credits × the grade's value) — the numerator of every CGPA this app
+            prints. This stat and the semester table used to carry near-identical
+            names for two DIFFERENT numbers (this total, and the per-credit value),
+            which is what made a printed plan impossible to reconcile by hand. One
+            name for the product now: quality points. */}
+        <Stat label="Quality points" value={fmt1(record.points)} />
       </div>
 
       {/* Navigation */}

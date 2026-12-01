@@ -28,7 +28,7 @@ export interface GradeBand {
   grade: string;
   minScore: number; // inclusive, 0–100
   maxScore: number; // inclusive, 0–100
-  points: number; // grade points per credit hour
+  points: number; // grade points PER CREDIT (credits × this = quality points)
   interpretation?: string;
 }
 

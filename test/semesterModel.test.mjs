@@ -295,12 +295,17 @@ test('position: the semester acted on is named in the heading, the confirmed one
   });
   const p = sm.nowPositionText(m);
   assert.equal(p.stage, 'Now · Level 300 · Semester 1');
-  assert.equal(p.note, 'confirmed through Level 200 · Semester 2 — you are finishing this semester');
+  // Both questions a student asks of that row are answered: is THIS semester
+  // done, and which semester do the numbers belong to.
+  assert.equal(p.note, 'in progress, not graded yet · CGPA confirmed through Level 200 · Semester 2');
   assert.equal(p.acting, 'Level 300 · Semester 1');
   assert.equal(p.confirmed, 'Level 200 · Semester 2');
   // The number of the sentence is the CONFIRMED semester: 79 credits can only be
   // true through Level 200, so the confirmed half must never name Level 300.
   assert.doesNotMatch(p.note, /confirmed through Level 300/);
+  // No role may leave the completion state ambiguous: the words that were here
+  // ("you are finishing this semester") read as a question about the past.
+  assert.doesNotMatch(p.note, /you are/i);
   assert.ok(p.detail.includes('Level 300 · Semester 1') && p.detail.includes('Level 200 · Semester 2'));
 });
 
@@ -315,7 +320,7 @@ test('position: awaiting release is said as awaiting release', () => {
   assert.equal(m.role, 'upon-release');
   assert.equal(
     sm.nowPositionText(m).note,
-    'confirmed through Level 300 · Semester 1 — you have written this semester and its results await release'
+    'written, awaiting results · CGPA confirmed through Level 300 · Semester 1'
   );
 });
 
@@ -329,7 +334,7 @@ test('position: a released student is not told the same semester twice', () => {
   });
   const p = sm.nowPositionText(m);
   assert.equal(p.stage, 'Now · Level 300 · Semester 2');
-  assert.equal(p.detail, 'Now · Level 300 · Semester 2 (all results through here are released)');
+  assert.equal(p.detail, 'Now · Level 300 · Semester 2 (all results through here are released · nothing pending)');
 });
 
 // The bundled seed curriculum is a 0-credit draft, so an offline or first-run app

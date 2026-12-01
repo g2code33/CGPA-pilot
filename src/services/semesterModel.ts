@@ -275,7 +275,7 @@ export function slotLabel(
 export interface NowPosition {
   /** "Now · Level 300 · Semester 1" — where the student IS. */
   stage: string;
-  /** "confirmed through Level 200 · Semester 2 — you are finishing this semester". */
+  /** "in progress, not graded yet · CGPA confirmed through Level 200 · Semester 2". */
   note: string;
   /** The two in one line, for tables and print without a sub-line. */
   detail: string;
@@ -293,7 +293,7 @@ export function nowPositionText(
   // A released student's "now" IS their confirmed position — the two labels are
   // the same semester — so the sentence must not print that semester twice.
   if (model.confirmedIsExact && model.confirmedLabel === model.actingLabel) {
-    const note = 'all results through here are released';
+    const note = 'all results through here are released · nothing pending';
     return {
       stage,
       note,
@@ -316,17 +316,26 @@ export function nowPositionText(
   // Each role gets a WHOLE clause, never a stem another surface completes: the
   // first version grafted "you are" onto "results pending release"
   // and printed "you are results pending release".
+  // The sentence has to answer the question the student is really asking — is
+  // THIS semester done or not, and are its results out? "you are finishing this
+  // semester" answered neither: a student who had just entered Level 300 read it
+  // as "have I finished it?", and the one who wrote the exams and is waiting for
+  // results read the same words as still studying. So each role states its own
+  // completion AND its grading status, and the confirmed semester is named as
+  // the thing the CGPA belongs to.
   const tail =
     model.role === 'finish-current'
-      ? 'you are finishing this semester'
+      ? 'in progress, not graded yet'
       : model.role === 'upon-release'
-        ? 'you have written this semester and its results await release'
+        ? 'written, awaiting results'
         : null;
-  const through = `confirmed through ${model.confirmedLabel}`;
+  const through = `CGPA confirmed through ${model.confirmedLabel}`;
+  // `·` separates the two facts inside one line, so neither half reads as a
+  // clause of the other; the em dash only introduces the confirmed semester.
   return {
     ...bare,
-    note: tail ? `${through} — ${tail}` : through,
-    detail: tail ? `${stage} — ${through} (${tail})` : `${stage} (${through})`,
+    note: tail ? `${tail} · ${through}` : through,
+    detail: tail ? `${stage} (${tail} · ${through})` : `${stage} (${through})`,
   };
 }
 

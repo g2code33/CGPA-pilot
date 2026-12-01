@@ -171,9 +171,30 @@ export default function App({ preview }: { preview?: StudentPreviewControls } = 
     navWarnTimer.current = setTimeout(() => setNavWarn(null), 2600);
   }
   // Navigation also reports back to the admin's live-preview chrome.
+  //
+  // The stack behind the header's ← button. Tool screens are a drill-in
+  // (Home → Flight Path → a tool), and ← used to jump HOME no matter where the
+  // student came from — which throws away the step they just took and reads as a
+  // broken button on a phone. Back now walks to the screen they were on, and
+  // Home is the floor: arriving at Home clears the trail, so ← never strands
+  // the student inside a stale history.
+  const backStack = useRef<Screen[]>([]);
+  const [backTo, setBackTo] = useState<Screen | null>(null);
   function setScreen(s: Screen) {
+    if (s !== screenRaw) {
+      backStack.current = s === 'home' ? [] : [...backStack.current, screenRaw].slice(-12);
+      setBackTo(backStack.current[backStack.current.length - 1] ?? null);
+    }
     setScreenRaw(s);
     preview?.onScreen?.(s);
+  }
+  function goBack() {
+    const prev = backStack.current[backStack.current.length - 1];
+    backStack.current = backStack.current.slice(0, -1);
+    setBackTo(backStack.current[backStack.current.length - 1] ?? null);
+    const target = prev ?? 'home';
+    setScreenRaw(target);
+    preview?.onScreen?.(target);
   }
   // Admin live-preview "jump to where the change lands".
   const previewNavN = preview?.nav?.n;
@@ -747,9 +768,10 @@ export default function App({ preview }: { preview?: StudentPreviewControls } = 
       <div className={`app-root ${rootH} flex flex-col bg-slate-50`}>
         <header className="app-header no-print shrink-0 flex items-center gap-2 border-b border-slate-200/70 bg-white/70 px-3 backdrop-blur">
           <button
-            onClick={() => setScreen('home')}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
-            aria-label="Back to home"
+            onClick={goBack}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
+            aria-label={backTo ? `Back to ${SCREEN_TITLES[backTo]?.title ?? 'the previous screen'}` : 'Back to home'}
+            title={backTo ? `Back to ${SCREEN_TITLES[backTo]?.title ?? 'the previous screen'}` : 'Back to home'}
           >
             ←
           </button>

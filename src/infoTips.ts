@@ -82,7 +82,7 @@ export const IDEA_TIPS: IdeaTip[] = [
   { key: 'table.ns.course', page: 'Finish this semester · Courses', subject: 'Course', text: 'The courses in this semester.' },
   { key: 'table.ns.credits', page: 'Finish this semester · Courses', subject: 'Credits', text: 'How many credits the course carries.' },
   { key: 'table.ns.grade', page: 'Finish this semester · Courses', subject: 'Target grade', text: 'The grade to aim for in each course so the semester clears the plan.' },
-  { key: 'table.ns.points', page: 'Finish this semester · Courses', subject: 'Grade points', text: 'The points that grade is worth per credit.' },
+  { key: 'table.ns.points', page: 'Finish this semester · Courses', subject: 'Quality points', text: 'Credits × the grade’s point value — what this course adds to your CGPA (a 3-credit A is 12.0, a 2-credit A is 8.0). The small figure under it shows that sum; the semester GPA is the quality points total ÷ your total credits.' },
   { key: 'table.wi.scenario', page: 'What-If · Scenarios', subject: 'Scenario', text: 'Each row is a “what if” — a different assumed average.' },
   { key: 'table.wi.avg', page: 'What-If · Scenarios', subject: 'Period GPA', text: 'The assumed average for the period this scenario covers.' },
   { key: 'table.wi.projected', page: 'What-If · Scenarios', subject: 'Projected CGPA', text: 'Your CGPA after blending in that assumed average.' },

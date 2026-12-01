@@ -137,6 +137,17 @@ export function NextSemester() {
   const rows = showWhatIf && whatIf
     ? whatIf.assignments
     : activeShuffle?.assignments ?? activeCombo?.assignments ?? [];
+  /**
+   * QUALITY points = credits × the grade's point value (a 3-credit A is 12.0, a
+   * 2-credit A is 8.0). The table used to print the per-credit value in a column
+   * headed "Grade points", so every row showed 4.0 however big the course was and
+   * a student could not reproduce the 3.81 below it — the sum they were looking for
+   * existed only inside the engine. The column now shows the multiplied number
+   * (and totals up), because that is what a CGPA is actually built from.
+   */
+  const qualityPoints = (a: { creditHours: number; points: number }) => a.creditHours * a.points;
+  const qpTotal = rows.reduce((n, a) => n + qualityPoints(a), 0);
+  const creditTotal = rows.reduce((n, a) => n + a.creditHours, 0);
 
   // A reshuffle only makes sense for the plan it was generated from.
   useEffect(() => {
@@ -301,10 +312,22 @@ export function NextSemester() {
                   note="in your CGPA now"
                   info={ideaTip('next.confirmed')}
                 />
+                {/* The semester this plan is for, named by state: a student who has
+                    written the exams is not planning "next semester", they are waiting
+                    on the one they finished. Both labels used to read "you are
+                    finishing it now" / "to be written" for every role, which contradicted
+                    whoever had already sat the paper. Each role now states its own
+                    completion and results status, matching the MILESTONES card note. */}
                 <Audit
-                  label={role === 'finish-current' ? 'This semester' : 'Next semester'}
+                  label={role === 'next-semester' ? 'Next semester' : 'This semester'}
                   value={plan.next.credits}
-                  note={role === 'finish-current' ? 'you are finishing it now' : 'to be written'}
+                  note={
+                    isFinishCurrent
+                      ? 'in progress · results not out'
+                      : isUponRelease
+                        ? 'written · awaiting release'
+                        : 'not taken yet'
+                  }
                   info={ideaTip('next.semester')}
                 />
                 <Audit
@@ -414,7 +437,7 @@ export function NextSemester() {
                   <Th label="Course" tip={ideaTip('table.ns.course')} />
                   <Th label="Credits" tip={ideaTip('table.ns.credits')} right className="w-12" />
                   <Th label="Target grade" tip={ideaTip('table.ns.grade')} right className="w-14" />
-                  <Th label="Grade points" tip={ideaTip('table.ns.points')} right className="no-print w-14" />
+                  <Th label="Quality points" tip={ideaTip('table.ns.points')} right className="w-16" />
                 </tr>
               </thead>
               <tbody>
@@ -433,8 +456,11 @@ export function NextSemester() {
                       <td className={`${tableStyles.cell} text-right font-black ${isLocked ? 'text-brand-700' : 'text-slate-900'}`}>
                         {a.grade}
                       </td>
-                      <td className={`${tableStyles.cell} no-print text-right tabular-nums text-slate-500`}>
-                        {a.points.toFixed(1)}
+                      <td className={`${tableStyles.cell} text-right tabular-nums text-slate-600`}>
+                        {qualityPoints(a).toFixed(1)}
+                        <span className="block text-[9px] font-semibold text-slate-400">
+                          {a.creditHours} × {a.points.toFixed(1)}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -444,6 +470,10 @@ export function NextSemester() {
             </div>
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-600">
+              <span>
+                Quality points: <span className="text-slate-800">{qpTotal.toFixed(1)}</span>
+                <span className="text-slate-400"> ÷ {creditTotal} credits</span>
+              </span>
               <span>
                 Semester average: <span className="text-brand-700">
                   {showWhatIf && whatIf

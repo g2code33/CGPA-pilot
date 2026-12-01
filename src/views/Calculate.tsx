@@ -611,7 +611,7 @@ function CurrentStanding() {
             {status === 'justStarted' ? (
               <>
                 Your confirmed CGPA is based on the semester you just finished. The
-                planning tools now target <strong>finishing this semester</strong>. If
+                planning tools now target <strong>the semester you are in</strong>. If
                 some immediate results are already out while others aren’t, use{' '}
                 <strong>⚙️ Advanced</strong> to mark the ones still not released.
               </>
